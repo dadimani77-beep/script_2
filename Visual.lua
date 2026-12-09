@@ -89,9 +89,10 @@ Visual.ESP.generatorProgressColors=false
 Visual.ESP.generatorBars={}
 Visual.ESP.progressSources=setmetatable({},{__mode='k'})
 Visual.ESP.progressSearchAt=setmetatable({},{__mode='k'})
-function Visual.GetGeneratorColor(progress)
+function Visual.GetGeneratorColor(progress,muted)
     local p=math.clamp(tonumber(progress)or 0,0,1)
     local red,yellow,green=Color3.fromRGB(245,72,80),Color3.fromRGB(248,207,75),Color3.fromRGB(70,225,129)
+    if muted then red,yellow,green=Color3.fromRGB(148,78,82),Color3.fromRGB(157,137,77),Color3.fromRGB(73,139,99)end
     local t=p<=.475 and p/.475 or (p-.475)/.525;t=t*t*(3-2*t)
     return p<=.475 and red:Lerp(yellow,t)or yellow:Lerp(green,t)
 end
@@ -174,10 +175,11 @@ function Visual.RenderGeneratorBars(dt)
             local leftEdge=camera:WorldToViewportPoint(anchor-cameraRight*halfWidth)
             local rightEdge=camera:WorldToViewportPoint(anchor+cameraRight*halfWidth)
             if leftEdge.Z>.05 and rightEdge.Z>.05 then
-                width=math.floor(math.clamp(math.abs(rightEdge.X-leftEdge.X),GENERATOR_MIN_WIDTH,GENERATOR_BAR_WIDTH)+.5)
+                width=math.floor(math.clamp(math.abs(rightEdge.X-leftEdge.X),GENERATOR_MIN_WIDTH,math.max(GENERATOR_MIN_WIDTH,view.X-4))+.5)
             end
         end
         local innerWidth=width-GENERATOR_BAR_PADDING*2
+        local segmentCount=math.min(GENERATOR_SEGMENTS,math.max(1,math.floor(innerWidth/4)))
         local resized=entry.Width~=width
         local left=math.floor(math.clamp(projected.X,width/2+2,math.max(width/2+2,view.X-width/2-2))-width/2)
         local top=math.floor(math.clamp(projected.Y-GENERATOR_BAR_HEIGHT-3,GENERATOR_TEXT_SIZE+3,math.max(GENERATOR_TEXT_SIZE+3,view.Y-GENERATOR_BAR_HEIGHT-2)))
@@ -191,7 +193,7 @@ function Visual.RenderGeneratorBars(dt)
         if moved then
             entry.Background.Position=Vector2.new(left,top);entry.Border.Position=entry.Background.Position
             entry.Text.Position=Vector2.new(left+width/2,top-GENERATOR_TEXT_SIZE-3)
-            for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+GENERATOR_BAR_PADDING+(i-1)*innerWidth/GENERATOR_SEGMENTS,top+GENERATOR_BAR_PADDING)end
+            for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+GENERATOR_BAR_PADDING+math.floor((math.min(i,segmentCount)-1)*innerWidth/segmentCount),top+GENERATOR_BAR_PADDING)end
             entry.Left,entry.Top=left,top
         end
         if changed then
@@ -200,13 +202,19 @@ function Visual.RenderGeneratorBars(dt)
             local color=Visual.GetGeneratorColor(p)
             entry.Text.Color=color
             if entry.Percent~=percent then entry.Text.Text=percent..'%';entry.Percent=percent end
+            local filledPixels=math.floor(innerWidth*math.clamp(p,0,1)+.5)
             for i,segment in ipairs(entry.Segments)do
-                local fraction=math.clamp(p*GENERATOR_SEGMENTS-(i-1),0,1)
-                segment.Size=Vector2.new((innerWidth/GENERATOR_SEGMENTS-1.5)*fraction,GENERATOR_BAR_HEIGHT-GENERATOR_BAR_PADDING*2);segment.Color=color;segment.Visible=fraction>0
+                local filled=0
+                if i<=segmentCount then
+                    local start=math.floor((i-1)*innerWidth/segmentCount)
+                    local finish=math.floor(i*innerWidth/segmentCount)-(i<segmentCount and 1 or 0)
+                    filled=math.clamp(filledPixels-start,0,finish-start)
+                end
+                segment.Size=Vector2.new(filled,GENERATOR_BAR_HEIGHT-GENERATOR_BAR_PADDING*2);segment.Color=color;segment.Visible=filled>0
             end
             if Visual.ESP.generatorProgressColors then
                 local highlight=generator:FindFirstChild('Liquidation_Highlight')
-                if highlight then highlight.FillColor=Visual.GetGeneratorColor(p)end
+                if highlight then highlight.FillColor=Visual.GetGeneratorColor(p,true)end
             end
             entry.LastProgress=p;entry.LastTarget=entry.Target
         end
@@ -253,7 +261,7 @@ function Visual.GetGeneratorProgress(gen)
     return math.clamp(progress>1 and progress/100 or progress,0,1)
 end
 
-Visual.ESP.outline={Enabled=true,Color=Color3.fromRGB(70,74,78),Saturation=1,Opacity=.8}
+Visual.ESP.outline={Enabled=true,Color=Color3.new(0,0,0),Saturation=0,Opacity=.53}
 function Visual.GetOutlineColor()
     local setting=Visual.ESP.outline
     local h,s,v=setting.Color:ToHSV()
@@ -356,7 +364,7 @@ function Visual.EnsureGeneratorESP(generator,progress,color)
     if not generator then return end
     local dynamic=Visual.ESP.generatorProgressColors
     local entry=Visual.ESP.generatorBars[generator]
-    color=dynamic and Visual.GetGeneratorColor(entry and entry.Progress or progress)or color
+    color=dynamic and Visual.GetGeneratorColor(entry and entry.Progress or progress,true)or color
     Visual.EnsureHighlight(generator,color,true)
     local highlight=generator:FindFirstChild('Liquidation_Highlight')
     if highlight then Visual.ApplyOutline(highlight)end
