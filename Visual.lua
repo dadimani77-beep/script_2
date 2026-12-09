@@ -1461,7 +1461,315 @@ Visual.KillerAttackRadius = (function()
     return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,GetRadius=function()return radius end}
 end)()
 
+Visual.ItemSkinchanger = (function()
+    local api, choices, cache, applied, connections, characterConnections = {}, {}, {}, {}, {}, {}
+    local player = Liquidation.Player
+    local players = Liquidation.Services.Players
+    local rs = Liquidation.Services.ReplicatedStorage or game:GetService('ReplicatedStorage')
+    local enabled, generation, clock = false, 0, 0
+    local status, statusCallback = 'Select an item and skin.', nil
+    local reapplyQueued = false
+    local watchedTools, observationQueued = {}, {}
+    local function catalog()return rs:FindFirstChild('Items')end
+    local function skinFolder(item)
+        local items = catalog()
+        local entry = items and items:FindFirstChild(item or '')
+        return entry and entry:FindFirstChild('Skins')
+    end
+    local function setStatus(value)
+        if status == value then return end
+        status = value
+        if statusCallback then statusCallback(value)end
+    end
+    local function disconnect(list)
+        for _, connection in ipairs(list)do Liquidation.safeDisconnect(connection)end
+        table.clear(list)
+    end
+    local function valid(item, skin)
+        local folder = skinFolder(item)
+        return folder and folder:FindFirstChild(skin)
+    end
+    local function identify(tool, owner)
+        local items = catalog()
+        if not items then return end
+        local item = tool:GetAttribute('ItemName') or tool.Name
+        if not items:FindFirstChild(item)then return end
+        local skin = tool:GetAttribute('ItemSkin') or tool:GetAttribute('SkinName') or tool:GetAttribute('Skin')
+        if type(skin) ~= 'string' and owner then skin = owner:GetAttribute('EquippedSkin_' .. item:gsub(' ', '_'))end
+        skin = type(skin) == 'string' and skin ~= '' and skin or 'Default'
+        if valid(item, skin)then return item, skin end
+    end
+    local function restore(tool)
+        local record = applied[tool]
+        if not record then return end
+        applied[tool] = nil
+        disconnect(record.Connections)
+        if record.Model then record.Model:Destroy()end
+        for part, value in pairs(record.Hidden)do
+            if part.Parent then part.LocalTransparencyModifier = value end
+        end
+    end
+    local function clearApplied()
+        for tool in pairs(applied)do restore(tool)end
+    end
+    local function partsOf(model)
+        local result = {}
+        if model:IsA('BasePart')then result[1] = model end
+        for _, object in ipairs(model:GetDescendants())do
+            if object:IsA('BasePart')then result[#result + 1] = object end
+        end
+        return result
+    end
+    local function snapshot(source)
+        local parts = partsOf(source)
+        if #parts == 0 or #parts > 96 then return end
+        local handle = source:FindFirstChild('Handle', true) or (source:IsA('Model')and source.PrimaryPart) or parts[1]
+        if not handle or not handle:IsA('BasePart')then return end
+        local model = Instance.new('Model')
+        model.Name = 'SkinVisual'
+        local ok = pcall(function()
+            for _, original in ipairs(parts)do
+                if original:FindFirstAncestor('LiquidationItemSkin')then continue end
+                local part = original:Clone()
+                if not part then error('Unavailable appearance')end
+                for _, object in ipairs(part:GetDescendants())do
+                    if not (object:IsA('DataModelMesh')or object:IsA('Decal')or object:IsA('Texture')or object:IsA('SurfaceAppearance'))then object:Destroy()end
+                end
+                part.LocalTransparencyModifier = 0
+                part.Anchored, part.CanCollide, part.CanTouch, part.CanQuery, part.Massless, part.CastShadow = true, false, false, false, true, false
+                part.CFrame = handle.CFrame:ToObjectSpace(original.CFrame)
+                part.Parent = model
+            end
+        end)
+        if not ok or #model:GetChildren() == 0 then model:Destroy();return end
+        return model
+    end
+    local function trimCache()
+        local count = 0
+        for _, skins in pairs(cache)do for _ in pairs(skins)do count += 1 end end
+        while count > 16 do
+            local oldest, oldestItem, oldestSkin
+            for item, skins in pairs(cache)do for skin, entry in pairs(skins)do
+                if choices[item] ~= skin and (not oldest or entry.Used < oldest.Used)then oldest, oldestItem, oldestSkin = entry, item, skin end
+            end end
+            if not oldest then break end
+            oldest.Model:Destroy()
+            cache[oldestItem][oldestSkin] = nil
+            count -= 1
+        end
+    end
+    local function apply(tool)
+        if not enabled or not tool:IsA('Tool')then return end
+        if not tool:IsDescendantOf(player) and not (player.Character and tool:IsDescendantOf(player.Character))then restore(tool);return end
+        local items = catalog()
+        local item = tool:GetAttribute('ItemName') or tool.Name
+        if not items or not items:FindFirstChild(item)then return end
+        local skin = choices[item]
+        local existing = applied[tool]
+        if not skin then restore(tool);return end
+        local template = cache[item] and cache[item][skin]
+        if not template then restore(tool);setStatus('Waiting for ' .. skin .. ' model to load.');return end
+        if existing and existing.Skin == skin and existing.Template == template then return end
+        local handle = tool:FindFirstChild('Handle')
+        if not handle or not handle:IsA('BasePart')then setStatus('Equip ' .. item .. ' to apply its appearance.');return end
+        restore(tool)
+        local record = {Skin = skin, Template = template, Hidden = {}, Connections = {}}
+        local model = template.Model:Clone()
+        if not model then setStatus('Waiting for ' .. skin .. ' model to load.');return end
+        model.Name = 'LiquidationItemSkin'
+        record.Model = model
+        local ok = pcall(function()
+            for _, part in ipairs(model:GetChildren())do
+                part.CFrame = handle.CFrame * part.CFrame
+                part.Anchored = false
+                local weld = Instance.new('WeldConstraint')
+                weld.Part0, weld.Part1, weld.Parent = handle, part, part
+            end
+            for _, part in ipairs(partsOf(tool))do
+                record.Hidden[part] = part.LocalTransparencyModifier
+                part.LocalTransparencyModifier = 1
+            end
+            model.Parent = tool
+        end)
+        if not ok then
+            model:Destroy()
+            for part, value in pairs(record.Hidden)do if part.Parent then part.LocalTransparencyModifier = value end end
+            setStatus('Could not apply this appearance.');return
+        end
+        applied[tool] = record
+        clock += 1;template.Used = clock
+        record.Connections[#record.Connections + 1] = tool.AncestryChanged:Connect(function()
+            if not tool:IsDescendantOf(player) and not (player.Character and tool:IsDescendantOf(player.Character))then restore(tool)end
+        end)
+        setStatus('Applied ' .. skin .. ' locally.')
+    end
+    function api.RefreshAppearance()
+        if not enabled then return end
+        local found = false
+        local backpack = player:FindFirstChildOfClass('Backpack')
+        for _, container in ipairs({player.Character or false, backpack or false})do
+            if container then for _, tool in ipairs(container:GetChildren())do
+                if tool:IsA('Tool')then found = true;apply(tool)end
+            end end
+        end
+        if not found then setStatus('Equip an item to apply its appearance.')end
+    end
+    local function queueApply()
+        if reapplyQueued then return end
+        reapplyQueued = true
+        local token = generation
+        task.defer(function()
+            reapplyQueued = false
+            if enabled and token == generation then api.RefreshAppearance()end
+        end)
+    end
+    local function remember(source, item, skin)
+        if not enabled or not valid(item, skin) or applied[source]then return end
+        local existing = cache[item] and cache[item][skin]
+        local sourceCount = #partsOf(source)
+        if existing and sourceCount <= existing.SourceCount then return end
+        local model = snapshot(source)
+        if not model then return end
+        clock += 1
+        cache[item] = cache[item] or {}
+        cache[item][skin] = {Model = model, Used = clock, SourceCount = sourceCount}
+        if existing then existing.Model:Destroy()end
+        trimCache()
+        if choices[item] == skin then queueApply()end
+    end
+    local function observe(tool, owner)
+        if not enabled or not tool:IsA('Tool')then return end
+        if not watchedTools[tool]then
+            local record = {Owner = owner, Connections = {}}
+            watchedTools[tool] = record
+            record.Connections[#record.Connections + 1] = tool.DescendantAdded:Connect(function(object)
+                if object:IsA('BasePart')and not object:FindFirstAncestor('LiquidationItemSkin')then observe(tool, owner)end
+            end)
+            record.Connections[#record.Connections + 1] = tool.AncestryChanged:Connect(function()
+                if not tool.Parent then disconnect(record.Connections);watchedTools[tool] = nil;restore(tool)end
+            end)
+        end
+        if observationQueued[tool]then return end
+        observationQueued[tool] = true
+        local token = generation
+        task.delay(.15, function()
+            observationQueued[tool] = nil
+            if not enabled or token ~= generation or not tool.Parent then return end
+            local item, skin = identify(tool, owner)
+            if item then remember(tool, item, skin)end
+            if owner == player then apply(tool)end
+        end)
+    end
+    local function watchContainer(container, owner, list)
+        list[#list + 1] = container.ChildAdded:Connect(function(object)observe(object, owner)end)
+        for _, object in ipairs(container:GetChildren())do observe(object, owner)end
+    end
+    local function watchPlayer(owner)
+        if characterConnections[owner]then return end
+        local record = {Connections = {}, Character = {}}
+        characterConnections[owner] = record
+        local function bind(character)
+            disconnect(record.Character)
+            watchContainer(character, owner, record.Character)
+        end
+        record.Connections[#record.Connections + 1] = owner.CharacterAdded:Connect(bind)
+        record.Connections[#record.Connections + 1] = owner.CharacterRemoving:Connect(function()
+            disconnect(record.Character)
+            if owner == player then clearApplied()end
+        end)
+        record.Connections[#record.Connections + 1] = owner.AttributeChanged:Connect(function(name)
+            if name:sub(1,13) == 'EquippedSkin_' and owner.Character then
+                for _, object in ipairs(owner.Character:GetChildren())do observe(object, owner)end
+            end
+        end)
+        if owner.Character then bind(owner.Character)end
+    end
+    local function unwatchPlayer(owner)
+        local record = characterConnections[owner]
+        if not record then return end
+        disconnect(record.Connections);disconnect(record.Character)
+        characterConnections[owner] = nil
+        for tool, watched in pairs(watchedTools)do
+            if watched.Owner == owner then disconnect(watched.Connections);watchedTools[tool] = nil end
+        end
+    end
+    function api.GetItems()
+        local result, items = {}, catalog()
+        if items then for _, item in ipairs(items:GetChildren())do if item:FindFirstChild('Skins')then result[#result + 1] = item.Name end end end
+        table.sort(result)
+        return result
+    end
+    function api.GetSkins(item)
+        local result, folder = {}, skinFolder(item)
+        if folder then for _, skin in ipairs(folder:GetChildren())do
+            if skin:IsA('Decal')or skin:IsA('Model')or skin:IsA('Tool')then result[#result + 1] = skin.Name end
+        end end
+        table.sort(result, function(a,b)if a == 'Default' then return b ~= 'Default' elseif b == 'Default' then return false else return a < b end end)
+        return result
+    end
+    function api.GetChoice(item)return choices[item]end
+    function api.Select(item, skin)
+        if skin ~= nil and not valid(item, skin)then return false end
+        if type(item) ~= 'string' or not skinFolder(item)then return false end
+        choices[item] = skin
+        if enabled then api.RefreshAppearance()end
+        return true
+    end
+    function api.Scan()
+        if not enabled then return end
+        local items = catalog()
+        if items then for _, item in ipairs(items:GetChildren())do
+            local folder = item:FindFirstChild('Skins')
+            if folder then for _, skin in ipairs(folder:GetChildren())do
+                local source = (skin:IsA('Model')or skin:IsA('Tool'))and skin or skin:FindFirstChild('Model')or skin:FindFirstChild('Tool')
+                if source then remember(source, item.Name, skin.Name)end
+            end end
+        end end
+        for _, object in ipairs(rs:GetDescendants())do
+            if object:IsA('Tool')then observe(object, nil)end
+        end
+        for _, owner in ipairs(players:GetPlayers())do
+            watchPlayer(owner)
+            if owner.Character then for _, object in ipairs(owner.Character:GetChildren())do observe(object, owner)end end
+        end
+        api.RefreshAppearance()
+    end
+    function api.Enable()
+        if enabled then return end
+        enabled = true;generation += 1
+        connections[#connections + 1] = players.PlayerAdded:Connect(watchPlayer)
+        connections[#connections + 1] = players.PlayerRemoving:Connect(unwatchPlayer)
+        connections[#connections + 1] = rs.DescendantAdded:Connect(function(object)
+            if object:IsA('Tool')then observe(object, nil)end
+        end)
+        connections[#connections + 1] = player.ChildAdded:Connect(function(object)
+            if object:IsA('Backpack')then watchContainer(object, player, connections)end
+        end)
+        local backpack = player:FindFirstChildOfClass('Backpack')
+        if backpack then watchContainer(backpack, player, connections)end
+        api.Scan()
+    end
+    function api.Disable()
+        enabled = false;generation += 1
+        disconnect(connections)
+        for owner in pairs(characterConnections)do unwatchPlayer(owner)end
+        for tool, record in pairs(watchedTools)do disconnect(record.Connections);watchedTools[tool] = nil end
+        table.clear(observationQueued)
+        clearApplied()
+        for _, skins in pairs(cache)do for _, entry in pairs(skins)do entry.Model:Destroy()end end
+        table.clear(cache)
+        setStatus('Original appearance restored.')
+    end
+    function api.SetStatusCallback(callback)
+        statusCallback = callback
+        if callback then callback(status)end
+    end
+    return api
+end)()
+
 function Visual.Cleanup()
+    Visual.ItemSkinchanger.Disable()
+    Visual.ItemSkinchanger.SetStatusCallback(nil)
     Visual.KillerAttackRadius.Disable()
     Visual.ToggleNoFog(false)
     Visual.StopESP()
