@@ -571,32 +571,41 @@ do
     username.Size = UDim2.fromOffset(150, 16)
     displayName.TextTruncate, username.TextTruncate = Enum.TextTruncate.AtEnd, Enum.TextTruncate.AtEnd
     local hidden, animation, elapsed, phase = true, nil, 0, 0
-    local mask = frame(sidebar, 82, 0, 152, 37)
+    local mask = frame(sidebar, 84, 0, 150, 34)
     mask.Name = 'ProfilePrivacyMask'
-    mask.Position = UDim2.new(0, 82, 1, -79)
-    mask.BackgroundTransparency, mask.ClipsDescendants = 1, true
+    mask.Position = UDim2.new(0, 84, 1, -77)
+    mask.BackgroundTransparency = 1
     local random, particles = Random.new(), {}
-    for row = 1, 2 do
-        for layer = 1, 3 do
-            make('ImageLabel', mask, {
-                Name = 'PrivacyMist', BackgroundTransparency = 1,
-                Image = 'rbxasset://textures/particles/smoke_main.dds',
-                ImageColor3 = row == 1 and Color3.fromRGB(177, 183, 181)or Color3.fromRGB(113, 127, 120),
-                ImageTransparency = .67 + layer * .045,
-                Position = UDim2.fromOffset(3 + layer * 8, (row - 1) * 17 - 7),
-                Size = UDim2.fromOffset(118 - layer * 9, 32)
-            })
-        end
-        for i = 1, 7 do
-            local haze = frame(mask, 6 + (i - 1) * 15, (row - 1) * 17 + 7, 11, 3, Color3.fromRGB(155, 165, 159))
-            haze.Name = 'PrivacyBlur';haze.BackgroundTransparency = .7;corner(haze, 4)
+    local textMeasure = game:GetService('TextService')
+    local function fitMask()
+        mask:ClearAllChildren();table.clear(particles)
+        for row, text in ipairs({player.DisplayName, '@' .. player.Name})do
+            local target = row == 1 and displayName or username
+            local ok, bounds = pcall(textMeasure.GetTextSize, textMeasure, text, target.TextSize, target.Font, Vector2.new(1000, 100))
+            local width = math.clamp(math.ceil(ok and bounds.X or #text * 7), 1, 150)
+            local height = math.clamp(math.ceil(ok and bounds.Y or 12), 1, target.Size.Y.Offset)
+            local field = frame(mask, 0, (row - 1) * 18 + (target.Size.Y.Offset - height) / 2, width, height)
+            field.Name = 'PrivacyTextMask';field.BackgroundTransparency = 1;field.ClipsDescendants = true
+            for layer = 1, 3 do
+                make('ImageLabel', field, {
+                    Name = 'PrivacyMist', BackgroundTransparency = 1,
+                    Image = 'rbxasset://textures/particles/smoke_main.dds',
+                    ImageColor3 = row == 1 and Color3.fromRGB(177, 183, 181)or Color3.fromRGB(113, 127, 120),
+                    ImageTransparency = .53 + layer * .07,
+                    Position = UDim2.fromScale((layer - 1) * .06, 0),
+                    Size = UDim2.fromScale(1 - (layer - 1) * .12, 1)
+                })
+            end
+            for i = 1, math.min(IS_MOBILE and 5 or 8, math.max(3, math.floor(width / 18)))do
+                local dot = frame(field, 0, 0, 1, 1, Color3.fromRGB(191, 201, 194))
+                dot.Name = 'PrivacyParticle';dot.BackgroundTransparency = .45;corner(dot, 2)
+                local particle = {Gui = dot, Width = width, Height = height, X = random:NextNumber(0, width - 1), Y = random:NextNumber(1, math.max(1, height - 2)), Speed = random:NextNumber(2, 5), Phase = random:NextNumber(0, math.pi * 2)}
+                dot.Position = UDim2.fromOffset(particle.X, particle.Y)
+                particles[#particles + 1] = particle
+            end
         end
     end
-    for i = 1, IS_MOBILE and 10 or 16 do
-        local dot = frame(mask, 0, 0, i % 4 == 0 and 2 or 1, i % 4 == 0 and 2 or 1, Color3.fromRGB(191, 201, 194))
-        dot.Name = 'PrivacyParticle';dot.BackgroundTransparency = .45;corner(dot, 3)
-        particles[i] = {Gui = dot, X = random:NextNumber(2, 142), Y = random:NextNumber(2, 33), Speed = random:NextNumber(3, 8), Phase = random:NextNumber(0, math.pi * 2)}
-    end
+    fitMask()
     local eye = button(sidebar, '', 244, 0, 26, 28)
     eye.Name = 'ProfilePrivacyToggle';eye.Position = UDim2.new(0, 244, 1, -75);eye.BackgroundTransparency = 1
     icon(eye, 'eye', 4, 5, 18)
@@ -616,8 +625,8 @@ do
             if elapsed < (IS_MOBILE and 1/16 or 1/24)then return end
             phase += math.min(elapsed, .1);elapsed = 0
             for _, p in ipairs(particles)do
-                local x = 2 + (p.X + phase * p.Speed) % 142
-                local y = math.clamp(p.Y + math.sin(phase * 1.1 + p.Phase) * 2, 1, 35)
+                local x = (p.X + phase * p.Speed) % math.max(1, p.Width - 1)
+                local y = math.clamp(p.Y + math.sin(phase * 1.1 + p.Phase), 0, math.max(0, p.Height - 1))
                 p.Gui.Position = UDim2.fromOffset(x, y)
                 p.Gui.BackgroundTransparency = .4 + (math.sin(phase * .9 + p.Phase) + 1) * .2
             end
@@ -635,7 +644,7 @@ do
     connect(eye.Activated, function()setHidden(not hidden)end)
     connect(window:GetPropertyChangedSignal('Visible'), updateAnimation)
     connect(gui:GetPropertyChangedSignal('Enabled'), updateAnimation)
-    connect(player:GetPropertyChangedSignal('DisplayName'), function()if not hidden then displayName.Text = player.DisplayName end end)
+    connect(player:GetPropertyChangedSignal('DisplayName'), function()fitMask();if not hidden then displayName.Text = player.DisplayName end end)
     RegisterUnloadCallback(stop)
     setHidden(true)
 end
@@ -1576,7 +1585,8 @@ function Window:CreateESPPreview(tab,data)
     data=data or {}
     local page=tab.Frame
     local host=frame(window,0,0,260,layoutHeight,bg)
-    host.Name='ESPPreview';host.Position=UDim2.new(1,12,0,24);host.Size=UDim2.new(0,260,1,-109);host.Visible=false
+    local previewHeight=math.min(300,layoutHeight-109)
+    host.Name='ESPPreview';host.Position=UDim2.new(1,12,1,-85-previewHeight);host.Size=UDim2.fromOffset(260,previewHeight);host.Visible=false
     corner(host,2);stroke(host,Color3.fromRGB(60,60,60),0)
     local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,16),Size=UDim2.new(1,-28,1,-32),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
     local world=make('WorldModel',viewport,{Name='PreviewWorld'})
@@ -1691,11 +1701,20 @@ function Window:CreateESPPreview(tab,data)
             local point=camera.CFrame:PointToObjectSpace(position);local z=math.max(-point.Z,.01)
             return Vector2.new(view.X/2+point.X*focal/z,view.Y/2-point.Y*focal/z)
         end
-        local min,max=Vector2.new(math.huge,math.huge),Vector2.new(-math.huge,-math.huge)
-        for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
-            local p=project(bounds:PointToWorldSpace(Vector3.new(size.X*x/2,size.Y*y/2,size.Z*z/2)))
-            min=Vector2.new(math.min(min.X,p.X),math.min(min.Y,p.Y));max=Vector2.new(math.max(max.X,p.X),math.max(max.Y,p.Y))
-        end end end
+        local function screenBounds()
+            local min,max=Vector2.new(math.huge,math.huge),Vector2.new(-math.huge,-math.huge)
+            for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
+                local p=project(bounds:PointToWorldSpace(Vector3.new(size.X*x/2,size.Y*y/2,size.Z*z/2)))
+                min=Vector2.new(math.min(min.X,p.X),math.min(min.Y,p.Y));max=Vector2.new(math.max(max.X,p.X),math.max(max.Y,p.Y))
+            end end end
+            return min,max
+        end
+        local min,max=screenBounds()
+        if min.Y>24 then
+            local shift=camera.CFrame.UpVector*(-(min.Y-24)*depth/focal)
+            camera.CFrame=CFrame.lookAt(bounds.Position+orbit+shift,bounds.Position+shift)
+            min,max=screenBounds()
+        end
 
         local enabled=s.enabled==true
         box.Position=UDim2.fromOffset(min.X,min.Y);box.Size=UDim2.fromOffset(max.X-min.X,max.Y-min.Y)

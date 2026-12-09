@@ -1323,6 +1323,51 @@ KillerRadiusGroup:CreateToggle({
     end,
 });
 
+do
+    local changer = VisualModule.ItemSkinchanger
+    local group = VisualTab:CreateGroup({Name = 'Item Skinchanger', Column = 'Right'})
+    local itemDropdown, skinDropdown, selectedItem, refreshing
+    local status = group:CreateLabel({Text = 'Select an item and skin.'})
+    changer.SetStatusCallback(function(value)status:SetDesc(value)end)
+    group:CreateToggle({
+        Name = 'Item Skinchanger',
+        Description = 'Applies loaded item appearances locally.',
+        Default = false,
+        Callback = function(value)if value then changer.Enable()else changer.Disable()end end
+    })
+    local function selectItem(item)
+        selectedItem = item
+        if not skinDropdown then return end
+        refreshing = true
+        skinDropdown:Refresh(changer.GetSkins(item))
+        skinDropdown:Set(changer.GetChoice(item))
+        refreshing = false
+    end
+    itemDropdown = group:CreateCombobox({
+        Name = 'Item', Options = changer.GetItems(),
+        Callback = selectItem
+    })
+    skinDropdown = group:CreateCombobox({
+        Name = 'Item Skin', Options = {},
+        Callback = function(skin)
+            if selectedItem and not refreshing then changer.Select(selectedItem, skin)end
+        end
+    })
+    group:CreateButton({Name = 'Refresh Skins', Callback = function()
+        refreshing = true
+        local previousItem = selectedItem
+        itemDropdown:Refresh(changer.GetItems())
+        itemDropdown:Set(previousItem)
+        refreshing = false
+        selectItem(previousItem)
+        changer.Scan()
+    end})
+    group:CreateButton({Name = 'Restore Item Appearance', Callback = function()
+        if selectedItem then changer.Select(selectedItem, nil);skinDropdown:Set(nil)end
+    end})
+end
+
+
 --// Effects //--
 local EffectsGroup = VisualTab:CreateGroup({
     Name = `Effects`,

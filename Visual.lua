@@ -104,8 +104,8 @@ end
 function Visual.ClearGeneratorBars()
     for generator in pairs(Visual.ESP.generatorBars)do Visual.RemoveGeneratorBar(generator)end
 end
-local GENERATOR_BAR_WIDTH,GENERATOR_BAR_HEIGHT,GENERATOR_TEXT_SIZE=72,8,13
-local GENERATOR_SEGMENTS,GENERATOR_BAR_PADDING=12,2
+local GENERATOR_BAR_WIDTH,GENERATOR_BAR_HEIGHT,GENERATOR_TEXT_SIZE=72,12,13
+local GENERATOR_SEGMENTS,GENERATOR_BAR_PADDING=12,1
 local GENERATOR_MIN_WIDTH=24
 function Visual.EnsureGeneratorBar(generator,progress)
     if not Visual.ESP.showGeneratorPercent then Visual.RemoveGeneratorBar(generator);return end
@@ -175,7 +175,7 @@ function Visual.RenderGeneratorBars(dt)
             local leftEdge=camera:WorldToViewportPoint(anchor-cameraRight*halfWidth)
             local rightEdge=camera:WorldToViewportPoint(anchor+cameraRight*halfWidth)
             if leftEdge.Z>.05 and rightEdge.Z>.05 then
-                width=math.floor(math.clamp(math.abs(rightEdge.X-leftEdge.X),GENERATOR_MIN_WIDTH,math.max(GENERATOR_MIN_WIDTH,view.X-4))+.5)
+                width=math.floor(math.clamp(math.abs(rightEdge.X-leftEdge.X)*.65,GENERATOR_MIN_WIDTH,math.min(96,math.max(GENERATOR_MIN_WIDTH,view.X-4)))+.5)
             end
         end
         local innerWidth=width-GENERATOR_BAR_PADDING*2
