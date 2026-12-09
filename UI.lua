@@ -234,6 +234,7 @@ end
 local cursorOwned,cursorPrevious,cursorFocused=false,true,true
 local mouseOwned,savedMouseBehavior,savedMouseIcon=false,nil,nil
 local mouseSyncing=false
+local matchMouse=false
 local mouseModal=make('TextButton',gui,{Name='MouseUnlock',Position=UDim2.fromOffset(0,0),Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,Text='',Modal=true,Active=false,Selectable=false,Visible=false,ZIndex=0})
 local cursorPoint
 local cursorAngle=0
@@ -246,11 +247,18 @@ end
 local function releaseMouse()
     if not mouseOwned then mouseModal.Visible=false;return end
     mouseOwned=false;mouseModal.Visible=false;releaseCursor()
-    UIS.MouseBehavior=savedMouseBehavior;UIS.MouseIconEnabled=savedMouseIcon
+    if matchMouse then UIS.MouseBehavior=savedMouseBehavior end;UIS.MouseIconEnabled=savedMouseIcon
 end
+local function updateMatchMouse()
+    local team=player.Team
+    local name=team and team.Name:lower()or ''
+    matchMouse=name=='killer'or name=='killers'or name=='survivor'or name=='survivors'
+end
+connect(player:GetPropertyChangedSignal('Team'),updateMatchMouse)
+updateMatchMouse()
 local function syncMouse()
     if mouseSyncing then return end
-    local wanted=desktop and alive and not ScriptUnloaded and gui.Enabled and window.Visible and cursorFocused
+    local wanted=desktop and matchMouse and alive and not ScriptUnloaded and gui.Enabled and window.Visible and cursorFocused
     if not wanted then releaseMouse();return end
     mouseSyncing=true
     if not mouseOwned then
@@ -527,7 +535,7 @@ local function selectTab(name)
     pageTitle.Text=name
 end
 local function tab(name,kind,index)
-    local b=button(nav,'',0,0,258,40);b.Size=UDim2.new(1,-6,0,40);b.LayoutOrder=index;b.BackgroundColor3=Color3.fromRGB(26,27,27)
+    local b=button(nav,'',0,0,258,40);b.Size=UDim2.new(1,-6,0,40);b.Name='Tab_'..name;b.LayoutOrder=index;b.BackgroundColor3=Color3.fromRGB(26,27,27)
     local separator=frame(b,12,39,234,1,Color3.fromRGB(43,44,44))
     separator.Name='TabSeparator';separator.Size=UDim2.new(1,-24,0,1);separator.Position=UDim2.new(0,12,1,-1);separator.BackgroundTransparency=.18
     local caption=label(b,name,51,0,180,43,15,textColor);caption.Name="Caption"
@@ -844,6 +852,15 @@ function Window:AddTab(data)
         return paragraph
     end
     tabObjects[name]=object;table.insert(tabOrder,name)
+    if tabs.ESP and tabs.Visual then
+        local order=0
+        for _,tabName in ipairs(tabOrder)do
+            if tabName~='ESP'then
+                order+=1;tabs[tabName].LayoutOrder=order
+                if tabName=='Visual'then order+=1;tabs.ESP.LayoutOrder=order end
+            end
+        end
+    end
     return object
 end
 function ApplyButtonStyle(button)button.AutoButtonColor=false end
@@ -1485,13 +1502,11 @@ function Window:CreateESPPreview(tab,data)
     local host=frame(window,0,0,260,layoutHeight,bg)
     host.Name='ESPPreview';host.Position=UDim2.new(1,12,0,0);host.Size=UDim2.new(0,260,1,0);host.Visible=false
     corner(host,2);stroke(host,Color3.fromRGB(60,60,60),0)
-    label(host,'ESP PREVIEW',18,12,224,28,13,textColor)
-    frame(host,0,52,260,1,Color3.fromRGB(43,44,44))
-    local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,66),Size=UDim2.new(1,-28,1,-104),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
+    local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,16),Size=UDim2.new(1,-28,1,-32),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
     local world=make('WorldModel',viewport,{Name='PreviewWorld'})
     local camera=make('Camera',viewport,{FieldOfView=38});viewport.CurrentCamera=camera
-    local overlay=frame(host,14,66,232,layoutHeight-104);overlay.Name='ESPOverlay';overlay.Size=viewport.Size;overlay.BackgroundTransparency=1;overlay.ClipsDescendants=true
-    local status=label(host,'Advanced ESP disabled',14,0,232,22,10,muted);status.Position=UDim2.new(0,14,1,-29);status.TextXAlignment=Enum.TextXAlignment.Center
+    local overlay=frame(host,14,16,232,layoutHeight-32);overlay.Name='ESPOverlay';overlay.Size=viewport.Size;overlay.BackgroundTransparency=1;overlay.ClipsDescendants=true
+
     local box=frame(overlay,0,0,100,200,Color3.new(1,1,1));box.Name='PlayerBox';box.BackgroundTransparency=1;box.Visible=false
     local border=stroke(box,Color3.new(1,1,1),0);border.Thickness=1.5
     local outline=frame(overlay,0,0,100,200,Color3.new());outline.Name='PlayerBoxOutline';outline.BackgroundTransparency=1;outline.Visible=false
@@ -1502,9 +1517,33 @@ function Window:CreateESPPreview(tab,data)
     local healthFill=frame(health,1,1,3,98,Color3.fromRGB(60,220,100));healthFill.AnchorPoint=Vector2.new(0,1);healthFill.Position=UDim2.new(0,1,1,-1)
     local healthText=label(overlay,'100',0,0,30,18,10,textColor);healthText.TextXAlignment=Enum.TextXAlignment.Center
     local tracer=frame(overlay,0,0,1,1,Color3.new(1,1,1));tracer.AnchorPoint=Vector2.new(.5,.5);tracer.Visible=false
+    local healthGradient=make('UIGradient',healthFill,{Rotation=90,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(60,225,105)),ColorSequenceKeypoint.new(.5,Color3.fromRGB(250,205,65)),ColorSequenceKeypoint.new(1,Color3.fromRGB(240,65,75))})})
     local bones,links={},{}
     local model,bounds,size,dirty,elapsed=nil,nil,nil,true,0
     local destroyed=false
+    local redraw=true
+    local lastViewX,lastViewY,lastYaw,lastPitch
+    local lastSettings={}
+    local watchedSettings={'enabled','box','boxFill','boxFillColorName','boxFillTransparency','boxColorName','boxOutline','outlines','outlineColor','outlineOpacity','name','distance','healthbar','healthBarTopColorName','healthBarMidColorName','healthBarBottomColorName','tracers','tracerColorName','bones','boneColorName'}
+    local yaw,pitch,rotationDrag=0,0,nil
+    local rotate=make('TextButton',host,{Name='RotateCharacter',Position=viewport.Position,Size=viewport.Size,BackgroundTransparency=1,Text='',AutoButtonColor=false,ZIndex=30})
+    connect(rotate.InputBegan,function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then rotationDrag={Input=input,Point=input.Position,Start=input.Position,Moved=false}end
+    end)
+    connect(UIS.InputChanged,function(input)
+        if not rotationDrag or not host.Visible then return end
+        if input==rotationDrag.Input or input.UserInputType==Enum.UserInputType.MouseMovement then
+            local delta=input.Position-rotationDrag.Point;rotationDrag.Point=input.Position
+            if (input.Position-rotationDrag.Start).Magnitude>4 then rotationDrag.Moved=true end
+            yaw+=delta.X*.012;pitch=math.clamp(pitch+delta.Y*.008,-.65,.65)
+        end
+    end)
+    connect(UIS.InputEnded,function(input)
+        if rotationDrag and (input==rotationDrag.Input or input.UserInputType==Enum.UserInputType.MouseButton1)then
+            if not rotationDrag.Moved then yaw+=math.pi/6 end;rotationDrag=nil
+        end
+    end)
+    connect(UIS.WindowFocusReleased,function()rotationDrag=nil end)
     cursorRegions[#cursorRegions+1]=host
     local function color(settings,key,fallback)
         local value=settings[key];return typeof(value)=='Color3'and value or data.Colors and data.Colors[value]or fallback
@@ -1514,7 +1553,7 @@ function Window:CreateESPPreview(tab,data)
         object.Rotation=math.deg(math.atan2(delta.Y,delta.X))
     end
     local function rebuild()
-        dirty=false
+        dirty=false;redraw=true
         if model then model:Destroy();model=nil end
         for _,line in ipairs(bones)do line:Destroy()end;table.clear(bones);table.clear(links)
         local character=player.Character
@@ -1549,7 +1588,7 @@ function Window:CreateESPPreview(tab,data)
     local function visibility()
         if destroyed then return end
         local visible=alive and not ScriptUnloaded and window.Visible and page.Visible
-        if host.Visible~=visible then host.Visible=visible;previewExtraWidth=visible and 272 or 0;fit()end
+        if host.Visible~=visible then host.Visible=visible;redraw=true;if not visible then rotationDrag=nil end;previewExtraWidth=visible and 272 or 0;fit()end
     end
     connect(page:GetPropertyChangedSignal('Visible'),visibility)
     connect(window:GetPropertyChangedSignal('Visible'),visibility)
@@ -1562,9 +1601,15 @@ function Window:CreateESPPreview(tab,data)
         if not model or not bounds then return end
         local view=viewport.AbsoluteSize/math.max(scale.Scale,.01)
         if view.X<1 or view.Y<1 then return end
+        local s=type(data.GetSettings)=='function'and data.GetSettings()or data.Settings or {}
+        if view.X~=lastViewX or view.Y~=lastViewY or yaw~=lastYaw or pitch~=lastPitch then redraw=true end
+        for _,key in ipairs(watchedSettings)do if lastSettings[key]~=s[key]then lastSettings[key]=s[key];redraw=true end end
+        if not redraw then return end
+        redraw=false;lastViewX,lastViewY,lastYaw,lastPitch=view.X,view.Y,yaw,pitch
         local tangent,aspect=math.tan(math.rad(camera.FieldOfView/2)),view.X/view.Y
         local depth=math.max(size.Y/(2*tangent),size.X/(2*tangent*aspect))*1.28+size.Z*.5
-        camera.CFrame=CFrame.lookAt(bounds.Position+Vector3.new(0,0,-depth),bounds.Position)
+        local orbit=Vector3.new(math.sin(yaw)*math.cos(pitch),math.sin(pitch),-math.cos(yaw)*math.cos(pitch))*depth
+        camera.CFrame=CFrame.lookAt(bounds.Position+orbit,bounds.Position)
         local focal=view.Y/(2*tangent)
         local function project(position)
             local point=camera.CFrame:PointToObjectSpace(position);local z=math.max(-point.Z,.01)
@@ -1575,18 +1620,18 @@ function Window:CreateESPPreview(tab,data)
             local p=project(bounds:PointToWorldSpace(Vector3.new(size.X*x/2,size.Y*y/2,size.Z*z/2)))
             min=Vector2.new(math.min(min.X,p.X),math.min(min.Y,p.Y));max=Vector2.new(math.max(max.X,p.X),math.max(max.Y,p.Y))
         end end end
-        local s=type(data.GetSettings)=='function'and data.GetSettings()or data.Settings or {}
+
         local enabled=s.enabled==true
-        status.Text=enabled and 'Live Advanced ESP preview'or 'Advanced ESP disabled'
         box.Position=UDim2.fromOffset(min.X,min.Y);box.Size=UDim2.fromOffset(max.X-min.X,max.Y-min.Y)
         box.Visible=enabled and (s.box==true or s.boxFill==true);box.BackgroundColor3=color(s,'boxFillColorName',Color3.new(1,1,1));box.BackgroundTransparency=s.boxFill and (s.boxFillTransparency or .9)or 1
         border.Enabled=s.box==true;border.Color=color(s,'boxColorName',Color3.new(1,1,1))
         outline.Position=UDim2.fromOffset(min.X-1,min.Y-1);outline.Size=UDim2.fromOffset(max.X-min.X+2,max.Y-min.Y+2)
-        outline.Visible=enabled and s.box==true and s.boxOutline==true;outer.Color=color(s,'boxOutlineColorName',Color3.new())
+        outline.Visible=enabled and s.box==true and s.boxOutline==true and s.outlines~=false;outer.Color=s.outlineColor or color(s,'boxOutlineColorName',Color3.new());outer.Transparency=1-(s.outlineOpacity or .8)
         name.Position=UDim2.fromOffset(0,math.max(0,min.Y-23));name.Size=UDim2.new(1,0,0,20);name.Text=player.DisplayName;name.Visible=enabled and s.name==true
         distance.Position=UDim2.fromOffset(0,math.min(view.Y-18,max.Y+5));distance.Size=UDim2.new(1,0,0,18);distance.Text='12m';distance.Visible=enabled and s.distance==true
         health.Position=UDim2.fromOffset(min.X-10,min.Y);health.Size=UDim2.fromOffset(5,max.Y-min.Y);health.Visible=enabled and s.healthbar==true
-        healthFill.Size=UDim2.new(1,-2,1,-2);healthFill.BackgroundColor3=color(s,'healthBarTopColorName',Color3.fromRGB(60,220,100))
+        healthFill.Size=UDim2.new(1,-2,1,-2);healthFill.BackgroundColor3=Color3.new(1,1,1)
+        healthGradient.Color=ColorSequence.new({ColorSequenceKeypoint.new(0,color(s,'healthBarTopColorName',Color3.fromRGB(60,225,105))),ColorSequenceKeypoint.new(.5,color(s,'healthBarMidColorName',Color3.fromRGB(250,205,65))),ColorSequenceKeypoint.new(1,color(s,'healthBarBottomColorName',Color3.fromRGB(240,65,75)))})
         healthText.Position=UDim2.fromOffset(min.X-40,(min.Y+max.Y)/2-9);healthText.Visible=health.Visible
         tracer.Visible=enabled and s.tracers==true;tracer.BackgroundColor3=color(s,'tracerColorName',Color3.new(1,1,1));segment(tracer,Vector2.new(view.X/2,view.Y),Vector2.new((min.X+max.X)/2,min.Y))
         local skeleton=enabled and s.bones and type(data.GetSkeleton)=='function'and data.GetSkeleton(model)or nil
@@ -1630,6 +1675,7 @@ local nativeWindow = UIEnvironment.Window
 local serial = 0
 local function idFor(tab, group, name)
     if name=='Generator Colors by Progress'then return 'N4_ESP_GeneratorColorsByProgress'end
+    if group=='ESP Outlines'then return ('N4_ESP_Outlines_'..tostring(name)):gsub('[^%w_]','_')end
     if tab=='ESP'then tab='Visual'end
     serial += 1
     return ("N4_" .. tab .. "_" .. group .. "_" .. tostring(name) .. "_" .. serial):gsub("[^%w_]", "_")

@@ -1576,6 +1576,14 @@ AdvancedESPGroup:CreateToggle({
     end,
 });
 
+local OutlineGroup=ESPTab:CreateGroup({Name='ESP Outlines',Column='Right'})
+OutlineGroup:CreateToggle({Name='ESP Outlines',Default=true,Color=VisualModule.ESP.outline.Color,
+    Callback=function(value)VisualModule.ESP.outline.Enabled=value;VisualModule.RefreshOutlines()end,
+    ColorCallback=function(value)VisualModule.ESP.outline.Color=value;VisualModule.RefreshOutlines()end})
+OutlineGroup:CreateSlider({Name='Outline Saturation',Min=0,Max=100,Default=100,Rounding=0,Suffix='%',Callback=function(value)VisualModule.ESP.outline.Saturation=value/100;VisualModule.RefreshOutlines()end})
+OutlineGroup:CreateSlider({Name='Outline Opacity',Min=0,Max=100,Default=80,Rounding=0,Suffix='%',Callback=function(value)VisualModule.ESP.outline.Opacity=value/100;VisualModule.RefreshOutlines()end})
+VisualModule.RefreshOutlines()
+
 Window:CreateESPPreview(ESPTab,{GetSettings=function()return VisualModule.AdvancedESP.settings end,Colors=VisualModule.AdvancedESP.colorMap,GetSkeleton=VisualModule.GetSkeletonSegments})
 
 SurvivorModule.Advanced.CreateUI(Window)

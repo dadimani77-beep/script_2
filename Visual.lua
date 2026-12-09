@@ -41,9 +41,9 @@ local Visual = {
             tracers = true,
             tracerColorName = "White",
             scale = 1.5,
-            healthBarTopColorName = "DarkGreen",
-            healthBarMidColorName = "DarkOrange",
-            healthBarBottomColorName = "DarkRed",
+            healthBarTopColorName = "Green",
+            healthBarMidColorName = "Yellow",
+            healthBarBottomColorName = "Red",
             stateColorName = "Orange",
             boxOutline = true,
             boxOutlineColorName = "Black",
@@ -88,6 +88,7 @@ local Visual = {
 Visual.ESP.generatorProgressColors=false
 Visual.ESP.generatorBars={}
 Visual.ESP.progressSources=setmetatable({},{__mode='k'})
+Visual.ESP.progressSearchAt=setmetatable({},{__mode='k'})
 function Visual.GetGeneratorColor(progress)
     local p=math.clamp(tonumber(progress)or 0,0,1)
     local red,yellow,green=Color3.fromRGB(245,72,80),Color3.fromRGB(248,207,75),Color3.fromRGB(70,225,129)
@@ -107,58 +108,83 @@ function Visual.EnsureGeneratorBar(generator,progress)
     if not Drawing or type(Drawing.new)~='function'then return end
     local entry=Visual.ESP.generatorBars[generator]
     if not entry then
-        entry={Objects={},Backgrounds={},Segments={},Target=progress,Progress=progress}
+        entry={Objects={},Segments={},Target=progress,Progress=progress}
         local function draw(kind,props)
             local object=Drawing.new(kind);entry.Objects[#entry.Objects+1]=object
             for key,value in pairs(props)do object[key]=value end
             return object
         end
         local ok=pcall(function()
-            entry.Shadow=draw('Text',{Size=15,Font=2,Center=true,Outline=true,Color=Color3.new(),Transparency=.7,Visible=false})
-            entry.Text=draw('Text',{Size=15,Font=2,Center=true,Outline=true,Transparency=1,Visible=false})
-            entry.Border=draw('Square',{Filled=true,Color=Color3.fromRGB(8,10,12),Transparency=.85,Visible=false})
-            for i=1,20 do
-                entry.Backgrounds[i]=draw('Square',{Filled=true,Transparency=.17,Visible=false})
-                entry.Segments[i]=draw('Square',{Filled=true,Transparency=1,Visible=false})
-            end
+            entry.Background=draw('Square',{Filled=true,Color=Color3.fromRGB(24,25,26),Transparency=.94,Size=Vector2.new(84,8),Visible=false,ZIndex=20})
+            entry.Border=draw('Square',{Filled=false,Thickness=1,Color=Color3.fromRGB(58,60,63),Transparency=1,Size=Vector2.new(84,8),Visible=false,ZIndex=22})
+            entry.Text=draw('Text',{Size=10,Font=2,Center=true,Outline=true,Color=Color3.fromRGB(208,211,214),Transparency=1,Visible=false,ZIndex=23})
+            for i=1,12 do entry.Segments[i]=draw('Square',{Filled=true,Color=Color3.fromRGB(198,203,207),Transparency=1,Visible=false,ZIndex=21})end
         end)
         if not ok then for _,object in ipairs(entry.Objects)do pcall(function()object:Remove()end)end;return end
         Visual.ESP.generatorBars[generator]=entry
     end
     entry.Target=progress
-    local ok,cf,size=pcall(generator.GetBoundingBox,generator)
-    if ok then entry.Anchor=cf.Position+Vector3.new(0,size.Y/2+.8,0)end
+    if not entry.Body or not entry.Body.Parent then
+        entry.Body=generator:FindFirstChild('GeneratorBody',true)
+        if not entry.Body then
+            for _,part in ipairs(generator:GetDescendants())do
+                if part:IsA('BasePart')and part.Transparency<.95 then entry.Body=part;break end
+            end
+        end
+        if not entry.Body and not entry.Anchor then
+            local ok,cf,size=pcall(generator.GetBoundingBox,generator)
+            if ok then entry.Anchor=cf.Position+Vector3.new(0,size.Y/2,0)end
+        end
+    end
 end
 function Visual.RenderGeneratorBars(dt)
     local camera=workspace.CurrentCamera;if not camera then return end
+    local view=camera.ViewportSize
     for generator,entry in pairs(Visual.ESP.generatorBars)do
         if not generator.Parent then Visual.RemoveGeneratorBar(generator);continue end
-        entry.Progress+=(entry.Target-entry.Progress)*(1-math.exp(-12*math.min(dt,.1)))
-        local projected,onScreen
-        if entry.Anchor then projected,onScreen=camera:WorldToViewportPoint(entry.Anchor)end
-        if not onScreen or projected.Z<=0 or (entry.Anchor-camera.CFrame.Position).Magnitude>1000 then
+        if entry.Body and entry.Body.Parent then
+            local cf,size=entry.Body.CFrame,entry.Body.Size
+            if cf~=entry.BodyFrame or size~=entry.BodySize then
+                local extent=(math.abs(cf.RightVector.Y)*size.X+math.abs(cf.UpVector.Y)*size.Y+math.abs(cf.LookVector.Y)*size.Z)*.5
+                entry.Anchor=cf.Position+Vector3.new(0,extent,0);entry.Center=cf.Position;entry.BodyFrame=cf;entry.BodySize=size
+            end
+        end
+        local anchor=entry.Anchor
+        local projected=anchor and camera:WorldToViewportPoint(anchor)
+        local center=entry.Center and camera:WorldToViewportPoint(entry.Center)or projected
+        local visible=projected and center and projected.Z>.05 and center.Z>.05 and center.X>=-60 and center.X<=view.X+60 and center.Y>=-80 and center.Y<=view.Y+80 and (anchor-camera.CFrame.Position).Magnitude<=1000
+        if not visible then
             if entry.Shown then for _,object in ipairs(entry.Objects)do object.Visible=false end;entry.Shown=false end
             continue
         end
+        local previous=entry.Progress
+        entry.Progress+=(entry.Target-entry.Progress)*(1-math.exp(-12*math.min(dt,.1)))
+        if math.abs(entry.Target-entry.Progress)<.0005 then entry.Progress=entry.Target end
         local p=entry.Progress
-        if entry.Shown and entry.LastPosition and math.abs(projected.X-entry.LastPosition.X)<.3 and math.abs(projected.Y-entry.LastPosition.Y)<.3 and math.abs(p-(entry.LastProgress or -1))<.001 then continue end
-        local color=Visual.GetGeneratorColor(p)
-        if Visual.ESP.generatorProgressColors then
-            local highlight=generator:FindFirstChild("Liquidation_Highlight")
-            if highlight then highlight.FillColor=color;highlight.OutlineColor=color end
+        local left=math.floor(math.clamp(projected.X,44,math.max(44,view.X-44))-42)
+        local top=math.floor(math.clamp(projected.Y-11,15,math.max(15,view.Y-10)))
+        local moved=not entry.Shown or entry.Left~=left or entry.Top~=top
+        local changed=not entry.Shown or math.abs((entry.LastProgress or -1)-p)>.0005
+        if moved then
+            entry.Background.Position=Vector2.new(left,top);entry.Border.Position=entry.Background.Position
+            entry.Text.Position=Vector2.new(left+42,top-13)
+            for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+2+(i-1)*80/12,top+2)end
+            entry.Left,entry.Top=left,top
         end
-        local left,top=math.floor(projected.X-70),math.floor(projected.Y)
-        entry.Text.Position=Vector2.new(left+70,top-23);entry.Text.Text=string.format('%d%%',math.floor(p*100+.5));entry.Text.Color=color;entry.Text.Visible=true
-        entry.Shadow.Position=entry.Text.Position+Vector2.new(1,1);entry.Shadow.Text=entry.Text.Text;entry.Shadow.Visible=true
-        entry.Border.Position=Vector2.new(left-3,top-3);entry.Border.Size=Vector2.new(146,20);entry.Border.Visible=true
-        for i=1,20 do
-            local background,segment=entry.Backgrounds[i],entry.Segments[i]
-            local x=left+(i-1)*7
-            background.Position=Vector2.new(x,top);background.Size=Vector2.new(5,14);background.Color=color;background.Visible=true
-            local filled=math.clamp(p*20-(i-1),0,1)
-            segment.Position=Vector2.new(x,top);segment.Size=Vector2.new(5*filled,14);segment.Color=color;segment.Visible=filled>0
+        if changed then
+            local percent=math.floor(p*100+.5)
+            if entry.Percent~=percent then entry.Text.Text=percent..'%';entry.Percent=percent end
+            for i,segment in ipairs(entry.Segments)do
+                local fraction=math.clamp(p*12-(i-1),0,1)
+                segment.Size=Vector2.new((80/12-1.5)*fraction,4);segment.Visible=fraction>0
+            end
+            if Visual.ESP.generatorProgressColors then
+                local highlight=generator:FindFirstChild('Liquidation_Highlight')
+                if highlight then highlight.FillColor=Visual.GetGeneratorColor(p)end
+            end
+            entry.LastProgress=p
         end
-        entry.LastPosition=projected;entry.LastProgress=p;entry.Shown=true
+        if not entry.Shown then entry.Background.Visible=true;entry.Border.Visible=true;entry.Text.Visible=true;entry.Shown=true end
     end
 end
 function Visual.RefreshGeneratorBarLoop()
@@ -172,6 +198,7 @@ function Visual.RefreshGeneratorBarLoop()
         Liquidation.safeDisconnect(Visual.Connections.GeneratorBars);Visual.Connections.GeneratorBars=nil;Visual.ClearGeneratorBars()
     end
 end
+
 function Visual.ToggleGeneratorProgressColors(enabled)
     Visual.ESP.generatorProgressColors=enabled==true
     if enabled then Visual.ESP.settings.Generators.Enabled=false end
@@ -180,10 +207,13 @@ function Visual.ToggleGeneratorProgressColors(enabled)
 end
 
 function Visual.GetGeneratorProgress(gen)
-    local progress=tonumber(gen:GetAttribute('Progress'))or tonumber(gen:GetAttribute('RepairProgress'))
+    local repair=tonumber(gen:GetAttribute('RepairProgress'))
+    if repair then return repair==repair and math.clamp(repair/100,0,1)or 0 end
+    local progress=tonumber(gen:GetAttribute('Progress'))
     if not progress then
         local source=Visual.ESP.progressSources[gen]
-        if not source or not source.Parent then
+        if (not source or not source.Parent)and (not Visual.ESP.progressSearchAt[gen]or os.clock()>=Visual.ESP.progressSearchAt[gen])then
+            Visual.ESP.progressSearchAt[gen]=os.clock()+2
             for _,child in ipairs(gen:GetDescendants())do
                 if child:IsA('NumberValue')or child:IsA('IntValue')then
                     local name=child.Name:lower()
@@ -197,31 +227,39 @@ function Visual.GetGeneratorProgress(gen)
     return math.clamp(progress>1 and progress/100 or progress,0,1)
 end
 
-function Visual.EnsureHighlight(model, color, isObject)
-    if not model then return end
-    local hl = model:FindFirstChild("Liquidation_Highlight")
-    if not hl then
-        hl = Instance.new("Highlight")
-        hl.Name = "Liquidation_Highlight"
-        hl.Adornee = model
-        hl.FillColor = color
-        hl.FillTransparency = 0.8
-        hl.OutlineColor = Color3.fromRGB(0,0,0)
-        hl.OutlineTransparency = 0.1
-        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        hl.Parent = model
-    else
-        hl.FillColor = color
-        if isObject then
-            hl.OutlineColor = Color3.fromRGB(0,0,0)
-            hl.FillTransparency = 0.7
-            hl.OutlineTransparency = 0.1
-        else
-            hl.OutlineColor = Color3.fromRGB(0,0,0)
-            hl.FillTransparency = 0.7
-            hl.OutlineTransparency = 0.1
-        end
+Visual.ESP.outline={Enabled=true,Color=Color3.fromRGB(70,74,78),Saturation=1,Opacity=.8}
+function Visual.GetOutlineColor()
+    local setting=Visual.ESP.outline
+    local h,s,v=setting.Color:ToHSV()
+    return Color3.fromHSV(h,s*setting.Saturation,v)
+end
+function Visual.ApplyOutline(highlight)
+    local setting=Visual.ESP.outline
+    highlight.OutlineColor=Visual.GetOutlineColor()
+    highlight.OutlineTransparency=setting.Enabled and 1-setting.Opacity or 1
+end
+function Visual.RefreshOutlines()
+    local function refresh(model)
+        local highlight=model and model:FindFirstChild('Liquidation_Highlight')
+        if highlight then Visual.ApplyOutline(highlight)end
     end
+    for _,player in ipairs(Liquidation.Services.Players:GetPlayers())do refresh(player.Character)end
+    for model in pairs(Visual.ESP.trackedObjects)do refresh(model)end
+    Visual.AdvancedESP.settings.outlines=Visual.ESP.outline.Enabled
+    Visual.AdvancedESP.settings.outlineColor=Visual.GetOutlineColor()
+    Visual.AdvancedESP.settings.outlineOpacity=Visual.ESP.outline.Opacity
+end
+
+function Visual.EnsureHighlight(model,color,isObject)
+    if not model then return end
+    local highlight=model:FindFirstChild('Liquidation_Highlight')
+    if not highlight then
+        highlight=Instance.new('Highlight');highlight.Name='Liquidation_Highlight';highlight.Adornee=model
+        highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop;highlight.Parent=model
+    end
+    if highlight.FillColor~=color then highlight.FillColor=color end
+    highlight.FillTransparency=.7
+    Visual.ApplyOutline(highlight)
 end
 
 function Visual.ClearHighlight(model)
@@ -295,7 +333,7 @@ function Visual.EnsureGeneratorESP(generator,progress,color)
     color=dynamic and Visual.GetGeneratorColor(entry and entry.Progress or progress)or color
     Visual.EnsureHighlight(generator,color,true)
     local highlight=generator:FindFirstChild('Liquidation_Highlight')
-    if highlight then highlight.OutlineColor=dynamic and color or Color3.new()end
+    if highlight then Visual.ApplyOutline(highlight)end
     Visual.ClearLabel(generator)
     Visual.EnsureGeneratorBar(generator,progress)
 end
@@ -681,7 +719,8 @@ end
 function Visual.HideAdvancedESP(plr)
     local d = Visual.AdvancedESP.espObjects[plr]
     if d then
-        
+        if d.Hidden then return end
+        d.Hidden=true
         for _,key in ipairs({'BoxFill','Name','Distance','Tracer','HealthBg','HealthBar','HealthMask','HealthText','Box','BoxOutline'})do
             local object=d[key]
             if object then pcall(function()object.Visible=false end)end
@@ -825,8 +864,10 @@ function Visual.CreateAdvancedESP(plr)
         Filled = false
     })
     
+    d.HealthBg.ZIndex=4;d.HealthBar.ZIndex=4;d.HealthMask.ZIndex=4;d.HealthText.ZIndex=7
+    for i=1,24 do d['HealthStripe'..i]=create('Square',{Filled=true,Visible=false,Transparency=1,ZIndex=6})end
     for i=1,24 do
-        d.BoneOutlines[i]=create('Line',{Thickness=3,Color=Color3.new(),Transparency=.7,Visible=false})
+        d.BoneOutlines[i]=create('Line',{Thickness=2.35,Color=Color3.new(),Transparency=.8,Visible=false})
         d.Bones[i]=create('Line',{Thickness=1.35,Color=boneColor,Transparency=1,Visible=false})
     end
 
@@ -883,6 +924,16 @@ function Visual.SetupPlayerAdvancedESP(plr)
     end
 end
 
+function Visual.GetHealthPalette()
+    local settings=Visual.AdvancedESP.settings
+    local key=tostring(settings.healthBarTopColorName)..'/'..tostring(settings.healthBarMidColorName)..'/'..tostring(settings.healthBarBottomColorName)
+    if Visual.AdvancedESP.healthPaletteKey~=key then
+        local palette={}
+        for i=1,24 do palette[i]=Visual.GetHealthGradientColor((i-.5)/24,1)end
+        Visual.AdvancedESP.healthPalette=palette;Visual.AdvancedESP.healthPaletteKey=key
+    end
+    return Visual.AdvancedESP.healthPalette
+end
 function Visual.GetHealthGradientColor(y, h)
     local settings = Visual.AdvancedESP.settings
     local colorMap = Visual.AdvancedESP.colorMap
@@ -890,13 +941,13 @@ function Visual.GetHealthGradientColor(y, h)
     local t = 1 - (y / math.max(h, 1))
     if t >= 0.5 then
         local s = (t - 0.5) * 2
-        local midColor = colorMap[settings.healthBarMidColorName] or colorMap.DarkOrange
-        local topColor = colorMap[settings.healthBarTopColorName] or colorMap.DarkGreen
+        local midColor = colorMap[settings.healthBarMidColorName] or colorMap.Yellow
+        local topColor = colorMap[settings.healthBarTopColorName] or colorMap.Green
         return midColor:Lerp(topColor, s)
     else
         local s = t * 2
-        local bottomColor = colorMap[settings.healthBarBottomColorName] or colorMap.DarkRed
-        local midColor = colorMap[settings.healthBarMidColorName] or colorMap.DarkOrange
+        local bottomColor = colorMap[settings.healthBarBottomColorName] or colorMap.Red
+        local midColor = colorMap[settings.healthBarMidColorName] or colorMap.Yellow
         return bottomColor:Lerp(midColor, s)
     end
 end
@@ -906,7 +957,7 @@ function Visual.GetSkeletonSegments(character)
     local rig=Visual.AdvancedESP.rigs[character]
     local root=character:FindFirstChild('HumanoidRootPart')
     if not rig or rig.Root~=root then
-        rig={Root=root,Points={},Chains={}}
+        rig={Root=root,Points={},Chains={},Positions={},Segments={}}
         local r15=character:FindFirstChild('UpperTorso')~=nil
         local torso=r15 and 'UpperTorso'or 'Torso'
         local function point(key,partName,attachment,motor,tip)
@@ -934,9 +985,11 @@ function Visual.GetSkeletonSegments(character)
         end
         Visual.AdvancedESP.rigs[character]=rig
     end
-    local points,segments={},{}
+    local points,segments=rig.Positions,rig.Segments
+    local count=0
     for key,source in pairs(rig.Points)do
         local object=source.Object
+        points[key]=nil
         if object.Parent then
             if source.Kind=='Attachment'then points[key]=object.WorldPosition
             elseif source.Kind=='Motor'then
@@ -949,9 +1002,13 @@ function Visual.GetSkeletonSegments(character)
         local previous
         for _,key in ipairs(chain)do
             local current=points[key]
-            if current then if previous then segments[#segments+1]={previous,current}end;previous=current end
+            if current then
+                if previous then count+=1;local edge=segments[count];if edge then edge[1]=previous;edge[2]=current else segments[count]={previous,current}end end
+                previous=current
+            end
         end
     end
+    for i=#segments,count+1,-1 do segments[i]=nil end
     return segments
 end
 
@@ -962,6 +1019,9 @@ end
 function Visual.UpdateAdvancedESP()
     local settings = Visual.AdvancedESP.settings
     if not settings.enabled then return end
+    local outlineColor=Visual.GetOutlineColor()
+    local outlineOpacity=Visual.ESP.outline.Opacity
+    local healthPalette=settings.healthbar and Visual.GetHealthPalette()or nil
     
     local Camera = Liquidation.Camera
     local camPos = Camera.CFrame.Position
@@ -986,20 +1046,11 @@ function Visual.UpdateAdvancedESP()
             local root = char.HumanoidRootPart
             local head = char.Head
 
-            local function screenPosOrNil(part)
-                if part then
-                    local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
-                    if onScreen and pos.Z > 0 then 
-                        return Vector2.new(pos.X, pos.Y) 
-                    end
-                end
-                return nil
-            end
-
             local headPos, onScreen = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0))
             local footPos = Camera:WorldToViewportPoint(root.Position - Vector3.new(0, 2.5, 0))
 
             if onScreen then
+                d.Hidden=false
                 local rawHeight = footPos.Y - headPos.Y
                 local height = rawHeight * settings.scale
                 local width = (height / 2) * settings.scale
@@ -1027,9 +1078,10 @@ function Visual.UpdateAdvancedESP()
                     local thickness = settings.boxOutlineThickness or 0.4
                     d.BoxOutline.Position = Vector2.new(x - thickness, y - thickness)
                     d.BoxOutline.Size = Vector2.new(width + thickness * 2, height + thickness * 2)
-                    d.BoxOutline.Color = Visual.AdvancedESP.colorMap[settings.boxOutlineColorName] or Visual.AdvancedESP.colorMap.Black
-                    d.BoxOutline.Thickness = thickness
-                    d.BoxOutline.Visible = settings.box and settings.boxOutline and settings.enabled
+                    d.BoxOutline.Color = outlineColor
+                    d.BoxOutline.Thickness = 1
+                    d.BoxOutline.Transparency = outlineOpacity
+                    d.BoxOutline.Visible = settings.box and settings.boxOutline and settings.enabled and Visual.ESP.outline.Enabled
                 end
 
                 if d.Name then
@@ -1059,22 +1111,25 @@ function Visual.UpdateAdvancedESP()
                     
                     if settings.healthbar and settings.enabled then
                         local HEALTH_STRIPES = 24
-                        local hpPerc = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+                        local palette=healthPalette
+                        local paletteChanged=d.HealthPalette~=palette
+                        local hpPerc = math.clamp(hum.Health / math.max(hum.MaxHealth,1), 0, 1)
                         
                         for i = 1, HEALTH_STRIPES do
                             local stripe = d["HealthStripe"..i]
                             if stripe then
-                                local stripeY = barY + barHeight * (i - 1) / HEALTH_STRIPES
-                                local stripeH = barHeight / HEALTH_STRIPES
-                                local stripeColor = Visual.GetHealthGradientColor(stripeY - barY, barHeight)
-                                
-                                stripe.Color = stripeColor
-                                stripe.Position = Vector2.new(barX, stripeY)
-                                stripe.Size = Vector2.new(barWidth, stripeH)
-                                stripe.Visible = (i - 1) / HEALTH_STRIPES < hpPerc
+                                local start=math.max((i-1)/HEALTH_STRIPES,1-hpPerc)
+                                local finish=i/HEALTH_STRIPES
+                                if paletteChanged then stripe.Color=palette[i]end
+                                stripe.Position=Vector2.new(barX+1,barY+barHeight*start)
+                                stripe.Size=Vector2.new(barWidth-2,math.max(0,finish-start)*barHeight+.35)
+                                stripe.Visible=finish>1-hpPerc
+
                             end
                         end
                         
+                        d.HealthPalette=palette
+                        d.HealthBar.Visible=false;d.HealthMask.Visible=false
                         d.HealthText.Text = tostring(math.floor(hum.Health))
                         d.HealthText.Size = 14
                         d.HealthText.Position = Vector2.new(x - (settings.healthBarLeftOffset or 10) - 14, y + height / 2)
@@ -1104,7 +1159,7 @@ function Visual.UpdateAdvancedESP()
                                 visible=true
                             end
                         end
-                        line.Visible=visible;if outline then outline.Visible=visible end
+                        line.Visible=visible;if outline then outline.Visible=visible and Visual.ESP.outline.Enabled;outline.Color=outlineColor;outline.Transparency=outlineOpacity end
                     end
                 end
 
@@ -1152,7 +1207,10 @@ function Visual.StartAdvancedESP()
         end
     end
     
-    Visual.AdvancedESP.connections.renderStepped = Liquidation.Services.RunService.RenderStepped:Connect(function()
+    local elapsed=0
+    Visual.AdvancedESP.connections.renderStepped = Liquidation.Services.RunService.RenderStepped:Connect(function(dt)
+        elapsed+=dt;if elapsed<1/40 then return end;elapsed=0
+        Liquidation.Camera=workspace.CurrentCamera or Liquidation.Camera
         Visual.UpdateAdvancedESP()
     end)
 end
