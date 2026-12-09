@@ -105,7 +105,7 @@ function Visual.ClearGeneratorBars()
 end
 local GENERATOR_BAR_WIDTH,GENERATOR_BAR_HEIGHT,GENERATOR_TEXT_SIZE=72,8,13
 local GENERATOR_SEGMENTS,GENERATOR_BAR_PADDING=12,2
-local GENERATOR_INNER_WIDTH=GENERATOR_BAR_WIDTH-GENERATOR_BAR_PADDING*2
+local GENERATOR_MIN_WIDTH=24
 function Visual.EnsureGeneratorBar(generator,progress)
     if not Visual.ESP.showGeneratorPercent then Visual.RemoveGeneratorBar(generator);return end
     if not Drawing or type(Drawing.new)~='function'then return end
@@ -143,6 +143,7 @@ end
 function Visual.RenderGeneratorBars(dt)
     local camera=workspace.CurrentCamera;if not camera then return end
     local view=camera.ViewportSize
+    local cameraRight=camera.CFrame.RightVector
     for generator,entry in pairs(Visual.ESP.generatorBars)do
         if not generator.Parent then Visual.RemoveGeneratorBar(generator);continue end
         if entry.Body and entry.Body.Parent then
@@ -163,14 +164,34 @@ function Visual.RenderGeneratorBars(dt)
         entry.Progress+=(entry.Target-entry.Progress)*(1-math.exp(-12*math.min(dt,.1)))
         if math.abs(entry.Target-entry.Progress)<.0005 then entry.Progress=entry.Target end
         local p=entry.Progress
-        local left=math.floor(math.clamp(projected.X,GENERATOR_BAR_WIDTH/2+2,math.max(GENERATOR_BAR_WIDTH/2+2,view.X-GENERATOR_BAR_WIDTH/2-2))-GENERATOR_BAR_WIDTH/2)
+        local width=GENERATOR_BAR_WIDTH
+        if entry.BodyFrame and entry.BodySize then
+            local cf,size=entry.BodyFrame,entry.BodySize
+            local function projectedExtent(axis)
+                return math.abs(cameraRight.X*axis.X+cameraRight.Y*axis.Y+cameraRight.Z*axis.Z)
+            end
+            local halfWidth=(projectedExtent(cf.RightVector)*size.X+projectedExtent(cf.UpVector)*size.Y+projectedExtent(cf.LookVector)*size.Z)*.5
+            local leftEdge=camera:WorldToViewportPoint(anchor-cameraRight*halfWidth)
+            local rightEdge=camera:WorldToViewportPoint(anchor+cameraRight*halfWidth)
+            if leftEdge.Z>.05 and rightEdge.Z>.05 then
+                width=math.floor(math.clamp(math.abs(rightEdge.X-leftEdge.X),GENERATOR_MIN_WIDTH,GENERATOR_BAR_WIDTH)+.5)
+            end
+        end
+        local innerWidth=width-GENERATOR_BAR_PADDING*2
+        local resized=entry.Width~=width
+        local left=math.floor(math.clamp(projected.X,width/2+2,math.max(width/2+2,view.X-width/2-2))-width/2)
         local top=math.floor(math.clamp(projected.Y-GENERATOR_BAR_HEIGHT-3,GENERATOR_TEXT_SIZE+3,math.max(GENERATOR_TEXT_SIZE+3,view.Y-GENERATOR_BAR_HEIGHT-2)))
-        local moved=not entry.Shown or entry.Left~=left or entry.Top~=top
-        local changed=not entry.Shown or entry.LastTarget~=entry.Target or math.abs((entry.LastProgress or -1)-p)>.0005
+        local moved=not entry.Shown or resized or entry.Left~=left or entry.Top~=top
+        local changed=not entry.Shown or resized or entry.LastTarget~=entry.Target or math.abs((entry.LastProgress or -1)-p)>.0005
+        if resized then
+            entry.Background.Size=Vector2.new(width,GENERATOR_BAR_HEIGHT)
+            entry.Border.Size=entry.Background.Size
+            entry.Width=width
+        end
         if moved then
             entry.Background.Position=Vector2.new(left,top);entry.Border.Position=entry.Background.Position
-            entry.Text.Position=Vector2.new(left+GENERATOR_BAR_WIDTH/2,top-GENERATOR_TEXT_SIZE-3)
-            for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+GENERATOR_BAR_PADDING+(i-1)*GENERATOR_INNER_WIDTH/GENERATOR_SEGMENTS,top+GENERATOR_BAR_PADDING)end
+            entry.Text.Position=Vector2.new(left+width/2,top-GENERATOR_TEXT_SIZE-3)
+            for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+GENERATOR_BAR_PADDING+(i-1)*innerWidth/GENERATOR_SEGMENTS,top+GENERATOR_BAR_PADDING)end
             entry.Left,entry.Top=left,top
         end
         if changed then
@@ -181,7 +202,7 @@ function Visual.RenderGeneratorBars(dt)
             if entry.Percent~=percent then entry.Text.Text=percent..'%';entry.Percent=percent end
             for i,segment in ipairs(entry.Segments)do
                 local fraction=math.clamp(p*GENERATOR_SEGMENTS-(i-1),0,1)
-                segment.Size=Vector2.new((GENERATOR_INNER_WIDTH/GENERATOR_SEGMENTS-1.5)*fraction,GENERATOR_BAR_HEIGHT-GENERATOR_BAR_PADDING*2);segment.Color=color;segment.Visible=fraction>0
+                segment.Size=Vector2.new((innerWidth/GENERATOR_SEGMENTS-1.5)*fraction,GENERATOR_BAR_HEIGHT-GENERATOR_BAR_PADDING*2);segment.Color=color;segment.Visible=fraction>0
             end
             if Visual.ESP.generatorProgressColors then
                 local highlight=generator:FindFirstChild('Liquidation_Highlight')
