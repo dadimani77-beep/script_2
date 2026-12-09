@@ -190,13 +190,14 @@ local window=frame(gui,0,0,layoutWidth,layoutHeight,bg)
 window.BackgroundTransparency=0
 window.Name='Window';window.AnchorPoint=Vector2.new(.5,.5);window.Position=UDim2.fromScale(.5,.5);corner(window,2);stroke(window,Color3.fromRGB(60,60,60),0)
 local scale=make('UIScale',window,{Scale=1})
+local previewExtraWidth=0
 local function fit()
     local cam=workspace.CurrentCamera
     local size=cam and cam.ViewportSize or Vector2.new(1280,720)
     if desktop then
-        scale.Scale=math.min(1,(size.X-24)/layoutWidth,(size.Y-24)/layoutHeight)
+        scale.Scale=math.min(1,(size.X-24)/(layoutWidth+2*previewExtraWidth),(size.Y-24)/layoutHeight)
     else
-        scale.Scale=mobileBaseScale*math.min(1,math.max(.1,(size.X-24)/620),math.max(.1,(size.Y-64)/390))
+        scale.Scale=mobileBaseScale*math.min(1,math.max(.1,(size.X-24)/(620+2*previewExtraWidth*mobileBaseScale)),math.max(.1,(size.Y-64)/390))
     end
 end
 fit()
@@ -378,6 +379,8 @@ iconPaths.star='toggle/2x_web/ic_star_white_48dp.png'
 iconPaths.ping='device/2x_web/ic_network_wifi_white_48dp.png'
 iconPaths.fps='av/2x_web/ic_av_timer_white_48dp.png'
 iconPaths.clock='action/2x_web/ic_schedule_white_48dp.png'
+iconPaths.survivor='social/2x_web/ic_person_outline_white_48dp.png'
+iconPaths.killer='action/2x_web/ic_gavel_white_48dp.png'
 local iconTargets, iconCache = {}, {}
 local function icon(parent,name,x,y,size)
     local holder=frame(parent,x,y,size,size);holder.BackgroundTransparency=1
@@ -779,7 +782,7 @@ end
 function Window:AddTab(data)
     local name=data.Title or 'Tab'
     if name=='VIP'then name='Premium'end
-    local kinds={Main='home',Styles='style',Movement='run',ESP='eye',Zone='bolt',Misc='gear',Visuals='palette',New='new',Other='grid',Premium='star',Configs='save',Settings='gear',Survivor='home',Killer='style',Rage='bolt',Items='grid',Butcher='style',Fun='star',Visual='eye'}
+    local kinds={Main='home',Styles='style',Movement='run',ESP='eye',Zone='bolt',Misc='gear',Visuals='palette',New='new',Other='grid',Premium='star',Configs='save',Settings='gear',Survivor='survivor',Killer='killer',Rage='bolt',Items='grid',Butcher='style',Fun='star',Visual='palette'}
     local page=tab(name,kinds[name]or 'grid',#tabOrder+1)
     page.AutomaticCanvasSize=Enum.AutomaticSize.None;page.ScrollBarThickness=0
     local object={Title=name,Frame=page,Page=page,Columns={},SectionCount=0}
@@ -1476,6 +1479,143 @@ if type(asset)=='function'and type(writefile)=='function'then
     end)
 end
 task.delay(.4,function()if alive then notify('Liquidation','Violence District interface ready.')end end)
+function Window:CreateESPPreview(tab,data)
+    data=data or {}
+    local page=tab.Frame
+    local host=frame(window,0,0,260,layoutHeight,bg)
+    host.Name='ESPPreview';host.Position=UDim2.new(1,12,0,0);host.Size=UDim2.new(0,260,1,0);host.Visible=false
+    corner(host,2);stroke(host,Color3.fromRGB(60,60,60),0)
+    label(host,'ESP PREVIEW',18,12,224,28,13,textColor)
+    frame(host,0,52,260,1,Color3.fromRGB(43,44,44))
+    local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,66),Size=UDim2.new(1,-28,1,-104),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
+    local world=make('WorldModel',viewport,{Name='PreviewWorld'})
+    local camera=make('Camera',viewport,{FieldOfView=38});viewport.CurrentCamera=camera
+    local overlay=frame(host,14,66,232,layoutHeight-104);overlay.Name='ESPOverlay';overlay.Size=viewport.Size;overlay.BackgroundTransparency=1;overlay.ClipsDescendants=true
+    local status=label(host,'Advanced ESP disabled',14,0,232,22,10,muted);status.Position=UDim2.new(0,14,1,-29);status.TextXAlignment=Enum.TextXAlignment.Center
+    local box=frame(overlay,0,0,100,200,Color3.new(1,1,1));box.Name='PlayerBox';box.BackgroundTransparency=1;box.Visible=false
+    local border=stroke(box,Color3.new(1,1,1),0);border.Thickness=1.5
+    local outline=frame(overlay,0,0,100,200,Color3.new());outline.Name='PlayerBoxOutline';outline.BackgroundTransparency=1;outline.Visible=false
+    local outer=stroke(outline,Color3.new(),0);outer.Thickness=1
+    local name=label(overlay,'',0,0,232,20,10,textColor);name.Name='PlayerName';name.TextXAlignment=Enum.TextXAlignment.Center
+    local distance=label(overlay,'',0,0,232,18,10,textColor);distance.Name='Distance';distance.TextXAlignment=Enum.TextXAlignment.Center
+    local health=frame(overlay,0,0,5,100,Color3.fromRGB(12,12,12));health.Name='HealthBar';health.Visible=false
+    local healthFill=frame(health,1,1,3,98,Color3.fromRGB(60,220,100));healthFill.AnchorPoint=Vector2.new(0,1);healthFill.Position=UDim2.new(0,1,1,-1)
+    local healthText=label(overlay,'100',0,0,30,18,10,textColor);healthText.TextXAlignment=Enum.TextXAlignment.Center
+    local tracer=frame(overlay,0,0,1,1,Color3.new(1,1,1));tracer.AnchorPoint=Vector2.new(.5,.5);tracer.Visible=false
+    local bones,links={},{}
+    local model,bounds,size,dirty,elapsed=nil,nil,nil,true,0
+    local destroyed=false
+    cursorRegions[#cursorRegions+1]=host
+    local function color(settings,key,fallback)
+        local value=settings[key];return typeof(value)=='Color3'and value or data.Colors and data.Colors[value]or fallback
+    end
+    local function segment(object,a,b)
+        local delta=b-a;object.Position=UDim2.fromOffset((a.X+b.X)/2,(a.Y+b.Y)/2);object.Size=UDim2.fromOffset(math.max(delta.Magnitude,1),1)
+        object.Rotation=math.deg(math.atan2(delta.Y,delta.X))
+    end
+    local function rebuild()
+        dirty=false
+        if model then model:Destroy();model=nil end
+        for _,line in ipairs(bones)do line:Destroy()end;table.clear(bones);table.clear(links)
+        local character=player.Character
+        if character then
+            local original=character.Archivable
+            local success,copy=pcall(function()character.Archivable=true;return character:Clone()end)
+            pcall(function()character.Archivable=original end)
+            if success then model=copy end
+        end
+        if not model then
+            model=Instance.new('Model');model.Name='PreviewCharacter'
+            for _,part in ipairs({{'Head',Vector3.new(0,2,0),Vector3.new(1.2,1.2,1.2)},{'Torso',Vector3.new(0,.5,0),Vector3.new(2,2,1)},{'Left Arm',Vector3.new(-1.5,.5,0),Vector3.new(1,2,1)},{'Right Arm',Vector3.new(1.5,.5,0),Vector3.new(1,2,1)},{'Left Leg',Vector3.new(-.5,-1.5,0),Vector3.new(1,2,1)},{'Right Leg',Vector3.new(.5,-1.5,0),Vector3.new(1,2,1)}})do
+                make('Part',model,{Name=part[1],Position=part[2],Size=part[3],Anchored=true,CanCollide=false,Color=Color3.fromRGB(160,168,181),Material=Enum.Material.SmoothPlastic})
+            end
+        end
+        for _,object in ipairs(model:GetDescendants())do
+            if object:IsA('LuaSourceContainer')or object:IsA('Tool')or object:IsA('Highlight')or object:IsA('BillboardGui')or object:IsA('SurfaceGui')or object:IsA('Sound')or object:IsA('ParticleEmitter')or object:IsA('Trail')then object:Destroy()
+            elseif object:IsA('BasePart')then object.Anchored=true;object.CanCollide=false;object.CastShadow=false end
+        end
+        model.Parent=world;model:PivotTo(CFrame.new())
+        bounds,size=model:GetBoundingBox()
+        for _,object in ipairs(model:GetDescendants())do
+            if object:IsA('Motor6D')and object.Part0 and object.Part1 and object.Part0.Name~='HumanoidRootPart'then links[#links+1]={object.Part0,object.Part1}end
+        end
+        if #links==0 then
+            for _,pair in ipairs({{'Head','Torso'},{'Torso','Left Arm'},{'Torso','Right Arm'},{'Torso','Left Leg'},{'Torso','Right Leg'}})do
+                local a,b=model:FindFirstChild(pair[1],true),model:FindFirstChild(pair[2],true);if a and b then links[#links+1]={a,b}end
+            end
+        end
+        for i=1,#links do local line=frame(overlay,0,0,1,1,Color3.new(1,1,1));line.AnchorPoint=Vector2.new(.5,.5);line.Name='SkeletonSegment';line.Visible=false;bones[i]=line end
+    end
+    local function visibility()
+        if destroyed then return end
+        local visible=alive and not ScriptUnloaded and window.Visible and page.Visible
+        if host.Visible~=visible then host.Visible=visible;previewExtraWidth=visible and 272 or 0;fit()end
+    end
+    connect(page:GetPropertyChangedSignal('Visible'),visibility)
+    connect(window:GetPropertyChangedSignal('Visible'),visibility)
+    connect(player.CharacterAdded,function()dirty=true end)
+    connect(player.CharacterAppearanceLoaded,function()dirty=true end)
+    local function update(dt)
+        visibility();if not host.Visible then return end
+        elapsed+=dt;if elapsed<.05 then return end;elapsed=0
+        if dirty then rebuild()end
+        if not model or not bounds then return end
+        local view=viewport.AbsoluteSize/math.max(scale.Scale,.01)
+        if view.X<1 or view.Y<1 then return end
+        local tangent,aspect=math.tan(math.rad(camera.FieldOfView/2)),view.X/view.Y
+        local depth=math.max(size.Y/(2*tangent),size.X/(2*tangent*aspect))*1.28+size.Z*.5
+        camera.CFrame=CFrame.lookAt(bounds.Position+Vector3.new(0,0,-depth),bounds.Position)
+        local focal=view.Y/(2*tangent)
+        local function project(position)
+            local point=camera.CFrame:PointToObjectSpace(position);local z=math.max(-point.Z,.01)
+            return Vector2.new(view.X/2+point.X*focal/z,view.Y/2-point.Y*focal/z)
+        end
+        local min,max=Vector2.new(math.huge,math.huge),Vector2.new(-math.huge,-math.huge)
+        for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
+            local p=project(bounds:PointToWorldSpace(Vector3.new(size.X*x/2,size.Y*y/2,size.Z*z/2)))
+            min=Vector2.new(math.min(min.X,p.X),math.min(min.Y,p.Y));max=Vector2.new(math.max(max.X,p.X),math.max(max.Y,p.Y))
+        end end end
+        local s=type(data.GetSettings)=='function'and data.GetSettings()or data.Settings or {}
+        local enabled=s.enabled==true
+        status.Text=enabled and 'Live Advanced ESP preview'or 'Advanced ESP disabled'
+        box.Position=UDim2.fromOffset(min.X,min.Y);box.Size=UDim2.fromOffset(max.X-min.X,max.Y-min.Y)
+        box.Visible=enabled and (s.box==true or s.boxFill==true);box.BackgroundColor3=color(s,'boxFillColorName',Color3.new(1,1,1));box.BackgroundTransparency=s.boxFill and (s.boxFillTransparency or .9)or 1
+        border.Enabled=s.box==true;border.Color=color(s,'boxColorName',Color3.new(1,1,1))
+        outline.Position=UDim2.fromOffset(min.X-1,min.Y-1);outline.Size=UDim2.fromOffset(max.X-min.X+2,max.Y-min.Y+2)
+        outline.Visible=enabled and s.box==true and s.boxOutline==true;outer.Color=color(s,'boxOutlineColorName',Color3.new())
+        name.Position=UDim2.fromOffset(0,math.max(0,min.Y-23));name.Size=UDim2.new(1,0,0,20);name.Text=player.DisplayName;name.Visible=enabled and s.name==true
+        distance.Position=UDim2.fromOffset(0,math.min(view.Y-18,max.Y+5));distance.Size=UDim2.new(1,0,0,18);distance.Text='12m';distance.Visible=enabled and s.distance==true
+        health.Position=UDim2.fromOffset(min.X-10,min.Y);health.Size=UDim2.fromOffset(5,max.Y-min.Y);health.Visible=enabled and s.healthbar==true
+        healthFill.Size=UDim2.new(1,-2,1,-2);healthFill.BackgroundColor3=color(s,'healthBarTopColorName',Color3.fromRGB(60,220,100))
+        healthText.Position=UDim2.fromOffset(min.X-40,(min.Y+max.Y)/2-9);healthText.Visible=health.Visible
+        tracer.Visible=enabled and s.tracers==true;tracer.BackgroundColor3=color(s,'tracerColorName',Color3.new(1,1,1));segment(tracer,Vector2.new(view.X/2,view.Y),Vector2.new((min.X+max.X)/2,min.Y))
+        local skeleton=enabled and s.bones and type(data.GetSkeleton)=='function'and data.GetSkeleton(model)or nil
+        local count=skeleton and #skeleton or #links
+        for i=1,count do
+            if not bones[i]then local line=frame(overlay,0,0,1,1,Color3.new(1,1,1));line.AnchorPoint=Vector2.new(.5,.5);line.Name='SkeletonSegment';bones[i]=line end
+        end
+        for i,line in ipairs(bones)do
+            line.Visible=enabled and s.bones==true and i<=count
+            if line.Visible then
+                line.BackgroundColor3=color(s,'boneColorName',Color3.new(1,1,1))
+                local a=skeleton and skeleton[i][1]or links[i][1].Position
+                local b=skeleton and skeleton[i][2]or links[i][2].Position
+                segment(line,project(a),project(b))
+            end
+        end
+    end
+    local result={Frame=host,Viewport=viewport}
+    function result:Refresh()dirty=true end
+    function result:Destroy()
+        if destroyed then return end;destroyed=true
+        for i,region in ipairs(cursorRegions)do if region==host then table.remove(cursorRegions,i);break end end
+        previewExtraWidth=0;host:Destroy()
+    end
+    connect(RunService.RenderStepped,function(dt)if not destroyed then update(dt)end end)
+    RegisterUnloadCallback(function()result:Destroy()end)
+    visibility();return result
+end
+
 api.Gui=gui;api.SelectTab=selectTab
 
 end}
@@ -1489,6 +1629,8 @@ local Library = {Native = UIEnvironment.NexusUI, Options = UIEnvironment.NexusUI
 local nativeWindow = UIEnvironment.Window
 local serial = 0
 local function idFor(tab, group, name)
+    if name=='Generator Colors by Progress'then return 'N4_ESP_GeneratorColorsByProgress'end
+    if tab=='ESP'then tab='Visual'end
     serial += 1
     return ("N4_" .. tab .. "_" .. group .. "_" .. tostring(name) .. "_" .. serial):gsub("[^%w_]", "_")
 end
@@ -1789,6 +1931,7 @@ function Library:CreateWindow(config)
         Library.Tabs[name] = tab
         return tab
     end
+    function window:CreateESPPreview(tab,data)return nativeWindow:CreateESPPreview(tab.Native,data)end
     function window:Destroy() nativeWindow:Destroy() end
     function window:SetVisible(value) nativeWindow:SetVisible(value) end
     return window

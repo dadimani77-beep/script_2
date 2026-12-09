@@ -85,25 +85,116 @@ local Visual = {
     }
 }
 
+Visual.ESP.generatorProgressColors=false
+Visual.ESP.generatorBars={}
+Visual.ESP.progressSources=setmetatable({},{__mode='k'})
+function Visual.GetGeneratorColor(progress)
+    local p=math.clamp(tonumber(progress)or 0,0,1)
+    local red,yellow,green=Color3.fromRGB(245,72,80),Color3.fromRGB(248,207,75),Color3.fromRGB(70,225,129)
+    local t=p<=.475 and p/.475 or (p-.475)/.525;t=t*t*(3-2*t)
+    return p<=.475 and red:Lerp(yellow,t)or yellow:Lerp(green,t)
+end
+function Visual.RemoveGeneratorBar(generator)
+    local entry=Visual.ESP.generatorBars[generator];if not entry then return end
+    for _,object in ipairs(entry.Objects)do pcall(function()object:Remove()end)end
+    Visual.ESP.generatorBars[generator]=nil
+end
+function Visual.ClearGeneratorBars()
+    for generator in pairs(Visual.ESP.generatorBars)do Visual.RemoveGeneratorBar(generator)end
+end
+function Visual.EnsureGeneratorBar(generator,progress)
+    if not Visual.ESP.showGeneratorPercent then Visual.RemoveGeneratorBar(generator);return end
+    if not Drawing or type(Drawing.new)~='function'then return end
+    local entry=Visual.ESP.generatorBars[generator]
+    if not entry then
+        entry={Objects={},Backgrounds={},Segments={},Target=progress,Progress=progress}
+        local function draw(kind,props)
+            local object=Drawing.new(kind);entry.Objects[#entry.Objects+1]=object
+            for key,value in pairs(props)do object[key]=value end
+            return object
+        end
+        local ok=pcall(function()
+            entry.Shadow=draw('Text',{Size=15,Font=2,Center=true,Outline=true,Color=Color3.new(),Transparency=.7,Visible=false})
+            entry.Text=draw('Text',{Size=15,Font=2,Center=true,Outline=true,Transparency=1,Visible=false})
+            entry.Border=draw('Square',{Filled=true,Color=Color3.fromRGB(8,10,12),Transparency=.85,Visible=false})
+            for i=1,20 do
+                entry.Backgrounds[i]=draw('Square',{Filled=true,Transparency=.17,Visible=false})
+                entry.Segments[i]=draw('Square',{Filled=true,Transparency=1,Visible=false})
+            end
+        end)
+        if not ok then for _,object in ipairs(entry.Objects)do pcall(function()object:Remove()end)end;return end
+        Visual.ESP.generatorBars[generator]=entry
+    end
+    entry.Target=progress
+    local ok,cf,size=pcall(generator.GetBoundingBox,generator)
+    if ok then entry.Anchor=cf.Position+Vector3.new(0,size.Y/2+.8,0)end
+end
+function Visual.RenderGeneratorBars(dt)
+    local camera=workspace.CurrentCamera;if not camera then return end
+    for generator,entry in pairs(Visual.ESP.generatorBars)do
+        if not generator.Parent then Visual.RemoveGeneratorBar(generator);continue end
+        entry.Progress+=(entry.Target-entry.Progress)*(1-math.exp(-12*math.min(dt,.1)))
+        local projected,onScreen
+        if entry.Anchor then projected,onScreen=camera:WorldToViewportPoint(entry.Anchor)end
+        if not onScreen or projected.Z<=0 or (entry.Anchor-camera.CFrame.Position).Magnitude>1000 then
+            if entry.Shown then for _,object in ipairs(entry.Objects)do object.Visible=false end;entry.Shown=false end
+            continue
+        end
+        local p=entry.Progress
+        if entry.Shown and entry.LastPosition and math.abs(projected.X-entry.LastPosition.X)<.3 and math.abs(projected.Y-entry.LastPosition.Y)<.3 and math.abs(p-(entry.LastProgress or -1))<.001 then continue end
+        local color=Visual.GetGeneratorColor(p)
+        if Visual.ESP.generatorProgressColors then
+            local highlight=generator:FindFirstChild("Liquidation_Highlight")
+            if highlight then highlight.FillColor=color;highlight.OutlineColor=color end
+        end
+        local left,top=math.floor(projected.X-70),math.floor(projected.Y)
+        entry.Text.Position=Vector2.new(left+70,top-23);entry.Text.Text=string.format('%d%%',math.floor(p*100+.5));entry.Text.Color=color;entry.Text.Visible=true
+        entry.Shadow.Position=entry.Text.Position+Vector2.new(1,1);entry.Shadow.Text=entry.Text.Text;entry.Shadow.Visible=true
+        entry.Border.Position=Vector2.new(left-3,top-3);entry.Border.Size=Vector2.new(146,20);entry.Border.Visible=true
+        for i=1,20 do
+            local background,segment=entry.Backgrounds[i],entry.Segments[i]
+            local x=left+(i-1)*7
+            background.Position=Vector2.new(x,top);background.Size=Vector2.new(5,14);background.Color=color;background.Visible=true
+            local filled=math.clamp(p*20-(i-1),0,1)
+            segment.Position=Vector2.new(x,top);segment.Size=Vector2.new(5*filled,14);segment.Color=color;segment.Visible=filled>0
+        end
+        entry.LastPosition=projected;entry.LastProgress=p;entry.Shown=true
+    end
+end
+function Visual.RefreshGeneratorBarLoop()
+    local enabled=Visual.ESP.espLoopRunning and Visual.ESP.showGeneratorPercent and (Visual.ESP.settings.Generators.Enabled or Visual.ESP.generatorProgressColors)
+    if enabled and not Visual.Connections.GeneratorBars then
+        local elapsed=0
+        Visual.Connections.GeneratorBars=Liquidation.Services.RunService.RenderStepped:Connect(function(dt)
+            elapsed+=dt;if elapsed<1/30 then return end;local step=elapsed;elapsed=0;Visual.RenderGeneratorBars(step)
+        end)
+    elseif not enabled then
+        Liquidation.safeDisconnect(Visual.Connections.GeneratorBars);Visual.Connections.GeneratorBars=nil;Visual.ClearGeneratorBars()
+    end
+end
+function Visual.ToggleGeneratorProgressColors(enabled)
+    Visual.ESP.generatorProgressColors=enabled==true
+    if enabled then Visual.ESP.settings.Generators.Enabled=false end
+    Visual.ToggleESPSetting('Generators',Visual.ESP.settings.Generators.Enabled)
+    Visual.UpdateESPDisplay()
+end
+
 function Visual.GetGeneratorProgress(gen)
-    local progress = 0
-    if gen:GetAttribute("Progress") then
-        progress = gen:GetAttribute("Progress")
-    elseif gen:GetAttribute("RepairProgress") then
-        progress = gen:GetAttribute("RepairProgress")
-    else
-        for _, child in ipairs(gen:GetDescendants()) do
-            if child:IsA("NumberValue") or child:IsA("IntValue") then
-                local n = child.Name:lower()
-                if n:find("progress") or n:find("repair") or n:find("percent") then
-                    progress = child.Value
-                    break
+    local progress=tonumber(gen:GetAttribute('Progress'))or tonumber(gen:GetAttribute('RepairProgress'))
+    if not progress then
+        local source=Visual.ESP.progressSources[gen]
+        if not source or not source.Parent then
+            for _,child in ipairs(gen:GetDescendants())do
+                if child:IsA('NumberValue')or child:IsA('IntValue')then
+                    local name=child.Name:lower()
+                    if name:find('progress')or name:find('repair')or name:find('percent')then source=child;Visual.ESP.progressSources[gen]=source;break end
                 end
             end
         end
+        progress=source and tonumber(source.Value)or 0
     end
-    progress = (progress > 1) and progress / 100 or progress
-    return math.clamp(progress, 0, 1)
+    if progress~=progress then return 0 end
+    return math.clamp(progress>1 and progress/100 or progress,0,1)
 end
 
 function Visual.EnsureHighlight(model, color, isObject)
@@ -197,47 +288,16 @@ function Visual.ClearLabel(model)
     end
 end
 
-function Visual.EnsureGeneratorESP(generator, progress, color)
+function Visual.EnsureGeneratorESP(generator,progress,color)
     if not generator then return end
-    
-    local function getGeneratorColor(percent)
-        if percent >= 0.999 then
-            return Color3.fromRGB(100, 255, 100)
-        elseif percent >= 0.5 then
-            local factor = (percent - 0.5) * 2
-            return Color3.fromRGB(255, 200 + 55 * factor, 100 - 100 * factor)
-        else
-            local factor = percent * 2
-            return Color3.fromRGB(255 - 155 * factor, 100 - 100 * factor, 100 - 100 * factor)
-        end
-    end
-    
-    color = color or getGeneratorColor(progress)
-    local percentText = Visual.ESP.showGeneratorPercent and string.format("%d%%", math.floor(progress * 100)) or ""
-    
-    local hl = generator:FindFirstChild("Liquidation_Highlight")
-    if not hl then
-        hl = Instance.new("Highlight")
-        hl.Name = "Liquidation_Highlight"
-        hl.Adornee = generator
-        hl.FillColor = color
-        hl.FillTransparency = 0.7
-        hl.OutlineColor = Color3.fromRGB(0,0,0)
-        hl.OutlineTransparency = 0.1
-        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        hl.Parent = generator
-    else
-        hl.FillColor = color
-        hl.OutlineColor = Color3.fromRGB(0,0,0)
-        hl.FillTransparency = 0.7
-        hl.OutlineTransparency = 0.1
-    end
-    
-    if Visual.ESP.showGeneratorPercent then
-        Visual.EnsureLabel(generator, percentText, true, color)
-    else
-        Visual.ClearLabel(generator)
-    end
+    local dynamic=Visual.ESP.generatorProgressColors
+    local entry=Visual.ESP.generatorBars[generator]
+    color=dynamic and Visual.GetGeneratorColor(entry and entry.Progress or progress)or color
+    Visual.EnsureHighlight(generator,color,true)
+    local highlight=generator:FindFirstChild('Liquidation_Highlight')
+    if highlight then highlight.OutlineColor=dynamic and color or Color3.new()end
+    Visual.ClearLabel(generator)
+    Visual.EnsureGeneratorBar(generator,progress)
 end
 
 function Visual.GetRole(targetPlayer)
@@ -459,6 +519,7 @@ function Visual.TrackObjects()
         if Visual.ESP.trackedObjects[object] then
             Visual.ClearHighlight(object)
             Visual.ClearLabel(object)
+            Visual.RemoveGeneratorBar(object)
             Visual.ESP.trackedObjects[object] = nil
         end
     end)
@@ -498,7 +559,7 @@ function Visual.UpdateESP(force)
     for obj, typeName in pairs(Visual.ESP.trackedObjects) do
         if obj and obj.Parent then
             local setting = Visual.ESP.settings[typeName]
-            if setting and setting.Enabled and (typeName ~= "Pallets" or obj:GetAttribute("PalletState") ~= "Broken") then
+            if setting and (setting.Enabled or typeName=="Generators" and Visual.ESP.generatorProgressColors) and (typeName ~= "Pallets" or obj:GetAttribute("PalletState") ~= "Broken") then
                 if typeName == "Generators" then
                     local progress = Visual.GetGeneratorProgress(obj)
                     Visual.EnsureGeneratorESP(obj, progress, setting.Color)
@@ -509,6 +570,7 @@ function Visual.UpdateESP(force)
             else
                 Visual.ClearHighlight(obj)
                 Visual.ClearLabel(obj)
+                Visual.RemoveGeneratorBar(obj)
             end
         end
     end
@@ -529,10 +591,12 @@ function Visual.StartESP()
     
     Visual.TrackObjects()
     Visual.StartESPLoop()
+    Visual.RefreshGeneratorBarLoop()
 end
 
 function Visual.StopESP()
     Visual.ESP.espLoopRunning = false
+    Visual.RefreshGeneratorBarLoop()
     
     Visual.ClearAllESP()
     
@@ -543,6 +607,7 @@ function Visual.StopESP()
 end
 
 function Visual.ClearAllESP()
+    Visual.ClearGeneratorBars()
     for _, targetPlayer in ipairs(Liquidation.Services.Players:GetPlayers()) do
         if targetPlayer.Character then
             Visual.ClearHighlight(targetPlayer.Character)
@@ -562,7 +627,8 @@ function Visual.ToggleESPSetting(settingName, enabled)
     if Visual.ESP.settings[settingName] then
         Visual.ESP.settings[settingName].Enabled = enabled
         
-        local anyEnabled = false
+        if settingName=="Generators" and enabled then Visual.ESP.generatorProgressColors=false end
+        local anyEnabled = Visual.ESP.generatorProgressColors
         for _, setting in pairs(Visual.ESP.settings) do
             if setting.Enabled then
                 anyEnabled = true
@@ -576,6 +642,8 @@ function Visual.ToggleESPSetting(settingName, enabled)
             Visual.StopESP()
         end
     end
+    Visual.RefreshGeneratorBarLoop()
+    Visual.UpdateESP(true)
 end
 
 function Visual.SetESPColor(settingName, color)
@@ -587,12 +655,14 @@ function Visual.SetESPColor(settingName, color)
 end
 
 function Visual.UpdateESPColors()
+    Visual.RefreshGeneratorBarLoop()
     if Visual.ESP.espLoopRunning then
         Visual.UpdateESP(true)
     end
 end
 
 function Visual.UpdateESPDisplay()
+    Visual.RefreshGeneratorBarLoop()
     if Visual.ESP.espLoopRunning then
         Visual.UpdateESP(true)
     end
@@ -612,19 +682,11 @@ function Visual.HideAdvancedESP(plr)
     local d = Visual.AdvancedESP.espObjects[plr]
     if d then
         
-        local drawingObjects = {
-            d.BoxFill, d.Name, d.Distance, d.Tracer, d.HealthBg, 
-            d.HealthBar, d.HealthMask, d.HealthText, d.Box, d.BoxOutline
-        }
-        
-        for _, obj in ipairs(drawingObjects) do
-            if obj then
-                pcall(function() 
-                    obj.Visible = false 
-                end)
-            end
+        for _,key in ipairs({'BoxFill','Name','Distance','Tracer','HealthBg','HealthBar','HealthMask','HealthText','Box','BoxOutline'})do
+            local object=d[key]
+            if object then pcall(function()object.Visible=false end)end
         end
-        
+
         for i = 1, 24 do
             if d["HealthStripe"..i] then
                 pcall(function() 
@@ -633,6 +695,7 @@ function Visual.HideAdvancedESP(plr)
             end
         end
         
+        for _,line in ipairs(d.BoneOutlines or {})do line.Visible=false end
         if d.Bones then
             for _, bone in ipairs(d.Bones) do
                 if bone then
@@ -643,6 +706,18 @@ function Visual.HideAdvancedESP(plr)
             end
         end
     end
+end
+
+function Visual.DestroyAdvancedESP(player)
+    local record=Visual.AdvancedESP.espObjects[player]
+    if not record then return end
+    for key,value in pairs(record)do
+        if key=='Bones'or key=='BoneOutlines'then
+            for _,object in ipairs(value)do pcall(function()object:Remove()end)end
+        elseif value then pcall(function()value:Remove()end)end
+    end
+    Visual.AdvancedESP.espObjects[player]=nil
+    if player.Character then Visual.AdvancedESP.rigs[player.Character]=nil end
 end
 
 function Visual.CreateAdvancedESP(plr)
@@ -668,6 +743,7 @@ function Visual.CreateAdvancedESP(plr)
     
     local d = {
         Bones = {},
+        BoneOutlines = {},
         BoxFill = nil,
         Name = nil,
         Distance = nil,
@@ -749,21 +825,11 @@ function Visual.CreateAdvancedESP(plr)
         Filled = false
     })
     
-    for i = 1, 14 do
-        d.Bones[i] = create("Line", {
-            Thickness = 1.5,
-            Color = boneColor,
-            Visible = false
-        })
+    for i=1,24 do
+        d.BoneOutlines[i]=create('Line',{Thickness=3,Color=Color3.new(),Transparency=.7,Visible=false})
+        d.Bones[i]=create('Line',{Thickness=1.35,Color=boneColor,Transparency=1,Visible=false})
     end
-    
-    for i = 1, 24 do
-        d["HealthStripe"..i] = Drawing.new("Square")
-        d["HealthStripe"..i].Visible = false
-        d["HealthStripe"..i].Filled = true
-        d["HealthStripe"..i].Transparency = 1
-    end
-    
+
     Visual.AdvancedESP.espObjects[plr] = d
     
     if not Visual.AdvancedESP.playerConnections[plr] then
@@ -835,6 +901,60 @@ function Visual.GetHealthGradientColor(y, h)
     end
 end
 
+Visual.AdvancedESP.rigs=setmetatable({},{__mode='k'})
+function Visual.GetSkeletonSegments(character)
+    local rig=Visual.AdvancedESP.rigs[character]
+    local root=character:FindFirstChild('HumanoidRootPart')
+    if not rig or rig.Root~=root then
+        rig={Root=root,Points={},Chains={}}
+        local r15=character:FindFirstChild('UpperTorso')~=nil
+        local torso=r15 and 'UpperTorso'or 'Torso'
+        local function point(key,partName,attachment,motor,tip)
+            local part=character:FindFirstChild(partName)
+            if not part or not part:IsA('BasePart')then return end
+            local object=attachment and part:FindFirstChild(attachment)
+            local joint=motor and part:FindFirstChild(motor)
+            rig.Points[key]=object and object:IsA('Attachment')and {Object=object,Kind='Attachment'}or joint and joint:IsA('Motor6D')and {Object=joint,Kind='Motor'}or {Object=part,Kind='Part',Tip=tip}
+        end
+        point('Head','Head');point('Neck',torso,'NeckRigAttachment','Neck')
+        point('Waist',r15 and 'LowerTorso'or 'Torso','WaistRigAttachment')
+        point('Pelvis',r15 and 'LowerTorso'or 'Torso',nil,nil,r15 and Vector3.new()or Vector3.new(0,-.4,0))
+        rig.Chains[1]={'Head','Neck','Waist','Pelvis'}
+        for _,side in ipairs({'Left','Right'})do
+            point(side..'Shoulder',torso,side..'ShoulderRigAttachment',side..' Shoulder')
+            point(side..'Elbow',side..'UpperArm',side..'ElbowRigAttachment')
+            point(side..'Wrist',side..'LowerArm',side..'WristRigAttachment')
+            point(side..'Hand',r15 and side..'Hand'or side..' Arm',nil,nil,Vector3.new(0,-.45,0))
+            point(side..'Hip',r15 and 'LowerTorso'or 'Torso',side..'HipRigAttachment',side..' Hip')
+            point(side..'Knee',side..'UpperLeg',side..'KneeRigAttachment')
+            point(side..'Ankle',side..'LowerLeg',side..'AnkleRigAttachment')
+            point(side..'Foot',r15 and side..'Foot'or side..' Leg',nil,nil,r15 and Vector3.new(0,-.25,-.25)or Vector3.new(0,-.5,0))
+            rig.Chains[#rig.Chains+1]={'Neck',side..'Shoulder',side..'Elbow',side..'Wrist',side..'Hand'}
+            rig.Chains[#rig.Chains+1]={'Pelvis',side..'Hip',side..'Knee',side..'Ankle',side..'Foot'}
+        end
+        Visual.AdvancedESP.rigs[character]=rig
+    end
+    local points,segments={},{}
+    for key,source in pairs(rig.Points)do
+        local object=source.Object
+        if object.Parent then
+            if source.Kind=='Attachment'then points[key]=object.WorldPosition
+            elseif source.Kind=='Motor'then
+                if object.Part1 then points[key]=(object.Part1.CFrame*object.C1).Position end
+            elseif source.Tip then points[key]=object.CFrame:PointToWorldSpace(Vector3.new(object.Size.X*source.Tip.X,object.Size.Y*source.Tip.Y,object.Size.Z*source.Tip.Z))
+            else points[key]=object.Position end
+        end
+    end
+    for _,chain in ipairs(rig.Chains)do
+        local previous
+        for _,key in ipairs(chain)do
+            local current=points[key]
+            if current then if previous then segments[#segments+1]={previous,current}end;previous=current end
+        end
+    end
+    return segments
+end
+
 function Visual.IsR6(char)
     return char:FindFirstChild("Torso") and not char:FindFirstChild("UpperTorso")
 end
@@ -849,7 +969,7 @@ function Visual.UpdateAdvancedESP()
     
     for plr, d in pairs(Visual.AdvancedESP.espObjects) do
         if not plr or not plr.Parent then
-            Visual.HideAdvancedESP(plr)
+            Visual.DestroyAdvancedESP(plr)
             continue
         end
         
@@ -970,54 +1090,21 @@ function Visual.UpdateAdvancedESP()
                 end
 
                 if d.Bones then
-                    local bonesVisible = settings.bones and settings.enabled
-                    local bones
-                    
-                    if Visual.IsR6(char) then
-                        bones = {
-                            {char:FindFirstChild("Head"), char:FindFirstChild("Torso")},
-                            {char:FindFirstChild("Torso"), char:FindFirstChild("Left Arm")},
-                            {char:FindFirstChild("Left Arm"), char:FindFirstChild("Left Leg")},
-                            {char:FindFirstChild("Torso"), char:FindFirstChild("Right Arm")},
-                            {char:FindFirstChild("Right Arm"), char:FindFirstChild("Right Leg")},
-                            {char:FindFirstChild("Torso"), char:FindFirstChild("Left Leg")},
-                            {char:FindFirstChild("Torso"), char:FindFirstChild("Right Leg")}
-                        }
-                    else
-                        bones = {
-                            {char:FindFirstChild("Head"), char:FindFirstChild("Neck")},
-                            {char:FindFirstChild("Neck"), char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")},
-                            {char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"), char:FindFirstChild("LeftUpperArm") or char:FindFirstChild("Left Arm")},
-                            {char:FindFirstChild("LeftUpperArm") or char:FindFirstChild("Left Arm"), char:FindFirstChild("LeftLowerArm") or char:FindFirstChild("Left Forearm")},
-                            {char:FindFirstChild("LeftLowerArm") or char:FindFirstChild("Left Forearm"), char:FindFirstChild("LeftHand") or char:FindFirstChild("Left hand")},
-                            {char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"), char:FindFirstChild("RightUpperArm") or char:FindFirstChild("Right Arm")},
-                            {char:FindFirstChild("RightUpperArm") or char:FindFirstChild("Right Arm"), char:FindFirstChild("RightLowerArm") or char:FindFirstChild("Right Forearm")},
-                            {char:FindFirstChild("RightLowerArm") or char:FindFirstChild("Right Forearm"), char:FindFirstChild("RightHand") or char:FindFirstChild("Right hand")},
-                            {char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"), char:FindFirstChild("LeftUpperLeg") or char:FindFirstChild("Left Leg")},
-                            {char:FindFirstChild("LeftUpperLeg") or char:FindFirstChild("Left Leg"), char:FindFirstChild("LeftLowerLeg") or char:FindFirstChild("Left Shin")},
-                            {char:FindFirstChild("LeftLowerLeg") or char:FindFirstChild("Left Shin"), char:FindFirstChild("LeftFoot") or char:FindFirstChild("Left foot")},
-                            {char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"), char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg")},
-                            {char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg"), char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Shin")},
-                            {char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Shin"), char:FindFirstChild("RightFoot") or char:FindFirstChild("Right foot")}
-                        }
-                    end
-                    
-                    for i = 1, 14 do
-                        local line = d.Bones[i]
-                        if line and bones[i] and bones[i][1] and bones[i][2] then
-                            local p1 = screenPosOrNil(bones[i][1])
-                            local p2 = screenPosOrNil(bones[i][2])
-                            if p1 and p2 then
-                                line.From = p1
-                                line.To = p2
-                                line.Color = Visual.AdvancedESP.colorMap[settings.boneColorName] or Visual.AdvancedESP.colorMap.White
-                                line.Visible = bonesVisible
-                            else
-                                line.Visible = false
+                    local segments=settings.bones and Visual.GetSkeletonSegments(char)or {}
+                    for i,line in ipairs(d.Bones)do
+                        local outline=d.BoneOutlines[i]
+                        local visible=false
+                        if segments[i]then
+                            local a,frontA=Camera:WorldToViewportPoint(segments[i][1])
+                            local b,frontB=Camera:WorldToViewportPoint(segments[i][2])
+                            if frontA and frontB and a.Z>0 and b.Z>0 then
+                                local from,to=Vector2.new(a.X,a.Y),Vector2.new(b.X,b.Y)
+                                line.From=from;line.To=to;line.Color=Visual.AdvancedESP.colorMap[settings.boneColorName]or Color3.new(1,1,1)
+                                if outline then outline.From=from;outline.To=to end
+                                visible=true
                             end
-                        elseif line then
-                            line.Visible = false
                         end
+                        line.Visible=visible;if outline then outline.Visible=visible end
                     end
                 end
 
@@ -1050,7 +1137,7 @@ function Visual.StartAdvancedESP()
     end)
     
     Visual.AdvancedESP.connections.playerRemoving = Liquidation.Services.Players.PlayerRemoving:Connect(function(plr)
-        Visual.HideAdvancedESP(plr)
+        Visual.DestroyAdvancedESP(plr)
         if Visual.AdvancedESP.playerConnections[plr] then
             for _, conn in pairs(Visual.AdvancedESP.playerConnections[plr]) do
                 pcall(function() conn:Disconnect() end)
@@ -1287,6 +1374,8 @@ function Visual.Cleanup()
     Visual.ToggleNoFog(false)
     Visual.StopESP()
     Visual.StopAdvancedESP()
+    for player in pairs(Visual.AdvancedESP.espObjects)do Visual.DestroyAdvancedESP(player)end
+    table.clear(Visual.AdvancedESP.rigs)
     for _, connection in pairs(Visual.Connections) do Liquidation.safeDisconnect(connection) end
     table.clear(Visual.Connections)
 end

@@ -1374,8 +1374,9 @@ EffectsGroup:CreateSlider({
     end,
 });
 
+local ESPTab=Window:CreateTab({Name='ESP',Icon='eye'})
 --// Basic ESP //--
-local BasicESPGroup = VisualTab:CreateGroup({
+local BasicESPGroup = ESPTab:CreateGroup({
     Name = `Basic ESP`,
     Icon = `activity`,
     Column = `Left`,
@@ -1418,17 +1419,29 @@ BasicESPGroup:CreateToggle({
 
 BasicESPGroup:CreateSeparator({Text = `Map`});
 
-BasicESPGroup:CreateToggle({
+local GeneratorESP,GeneratorColorESP
+GeneratorESP=BasicESPGroup:CreateToggle({
     Name = `Generators ESP`,
     Default = false,
     Color = VisualModule.ESP.settings.Generators.Color,
     Callback = function(Value)
+        if Value and GeneratorColorESP and GeneratorColorESP.Value then GeneratorColorESP:Set(false)end
         VisualModule.ToggleESPSetting(`Generators`, Value);
     end,
     ColorCallback = function(Color)
         VisualModule.SetESPColor(`Generators`, Color);
     end,
 });
+
+GeneratorColorESP=BasicESPGroup:CreateToggle({
+    Name='Generator Colors by Progress',
+    Description='Colors generators red, yellow near 50%, then green at 100%. Replaces Generators ESP.',
+    Default=false,
+    Callback=function(value)
+        if value and GeneratorESP and GeneratorESP.Value then GeneratorESP:Set(false)end
+        VisualModule.ToggleGeneratorProgressColors(value)
+    end,
+})
 
 BasicESPGroup:CreateToggle({
     Name = `Hooks ESP`,
@@ -1491,7 +1504,7 @@ BasicESPGroup:CreateToggle({
 });
 
 --// Advanced ESP //--
-local AdvancedESPGroup = VisualTab:CreateGroup({
+local AdvancedESPGroup = ESPTab:CreateGroup({
     Name = `Advanced ESP`,
     Icon = `layers`,
     Column = `Right`,
@@ -1562,6 +1575,8 @@ AdvancedESPGroup:CreateToggle({
         VisualModule.AdvancedESP.settings.bones = Value;
     end,
 });
+
+Window:CreateESPPreview(ESPTab,{GetSettings=function()return VisualModule.AdvancedESP.settings end,Colors=VisualModule.AdvancedESP.colorMap,GetSkeleton=VisualModule.GetSkeletonSegments})
 
 SurvivorModule.Advanced.CreateUI(Window)
 SurvivorModule.ModuleRage.CreateUI(Window)
