@@ -562,8 +562,84 @@ local function tab(name,kind,index)
 end
 local avatar=make('ImageLabel',sidebar,{Position=UDim2.fromOffset(43,574),Size=UDim2.fromOffset(32,32),BackgroundColor3=panel,Image=''})
 avatar.Position=UDim2.new(0,43,1,-76);corner(avatar,32)
-local displayName=label(sidebar,player.DisplayName,84,573,180,18,12,textColor);displayName.Position=UDim2.new(0,84,1,-77)
-local username=label(sidebar,'@'..player.Name,84,591,180,16,12,Color3.fromRGB(77,83,78));username.Position=UDim2.new(0,84,1,-59)
+local displayName=label(sidebar,'',84,573,180,18,12,textColor);displayName.Position=UDim2.new(0,84,1,-77)
+local username=label(sidebar,'',84,591,180,16,12,Color3.fromRGB(77,83,78));username.Position=UDim2.new(0,84,1,-59)
+do
+    displayName.Name = 'ProfileDisplayName'
+    username.Name = 'ProfileUsername'
+    displayName.Size = UDim2.fromOffset(150, 18)
+    username.Size = UDim2.fromOffset(150, 16)
+    displayName.TextTruncate, username.TextTruncate = Enum.TextTruncate.AtEnd, Enum.TextTruncate.AtEnd
+    local hidden, animation, elapsed, phase = true, nil, 0, 0
+    local mask = frame(sidebar, 82, 0, 152, 37)
+    mask.Name = 'ProfilePrivacyMask'
+    mask.Position = UDim2.new(0, 82, 1, -79)
+    mask.BackgroundTransparency, mask.ClipsDescendants = 1, true
+    local random, particles = Random.new(), {}
+    for row = 1, 2 do
+        for layer = 1, 3 do
+            make('ImageLabel', mask, {
+                Name = 'PrivacyMist', BackgroundTransparency = 1,
+                Image = 'rbxasset://textures/particles/smoke_main.dds',
+                ImageColor3 = row == 1 and Color3.fromRGB(177, 183, 181)or Color3.fromRGB(113, 127, 120),
+                ImageTransparency = .67 + layer * .045,
+                Position = UDim2.fromOffset(3 + layer * 8, (row - 1) * 17 - 7),
+                Size = UDim2.fromOffset(118 - layer * 9, 32)
+            })
+        end
+        for i = 1, 7 do
+            local haze = frame(mask, 6 + (i - 1) * 15, (row - 1) * 17 + 7, 11, 3, Color3.fromRGB(155, 165, 159))
+            haze.Name = 'PrivacyBlur';haze.BackgroundTransparency = .7;corner(haze, 4)
+        end
+    end
+    for i = 1, IS_MOBILE and 10 or 16 do
+        local dot = frame(mask, 0, 0, i % 4 == 0 and 2 or 1, i % 4 == 0 and 2 or 1, Color3.fromRGB(191, 201, 194))
+        dot.Name = 'PrivacyParticle';dot.BackgroundTransparency = .45;corner(dot, 3)
+        particles[i] = {Gui = dot, X = random:NextNumber(2, 142), Y = random:NextNumber(2, 33), Speed = random:NextNumber(3, 8), Phase = random:NextNumber(0, math.pi * 2)}
+    end
+    local eye = button(sidebar, '', 244, 0, 26, 28)
+    eye.Name = 'ProfilePrivacyToggle';eye.Position = UDim2.new(0, 244, 1, -75);eye.BackgroundTransparency = 1
+    icon(eye, 'eye', 4, 5, 18)
+    local slashBack = frame(eye, 3, 13, 20, 3, bg)
+    local slash = frame(eye, 3, 14, 20, 1, textColor)
+    slashBack.Rotation, slash.Rotation = -45, -45
+    local function stop()
+        if animation then animation:Disconnect();animation = nil end
+        elapsed = 0
+    end
+    local function updateAnimation()
+        local visible = hidden and alive and not ScriptUnloaded and window.Visible and gui.Enabled
+        if not visible then stop();return end
+        if animation then return end
+        animation = RunService.RenderStepped:Connect(function(dt)
+            elapsed += dt
+            if elapsed < (IS_MOBILE and 1/16 or 1/24)then return end
+            phase += math.min(elapsed, .1);elapsed = 0
+            for _, p in ipairs(particles)do
+                local x = 2 + (p.X + phase * p.Speed) % 142
+                local y = math.clamp(p.Y + math.sin(phase * 1.1 + p.Phase) * 2, 1, 35)
+                p.Gui.Position = UDim2.fromOffset(x, y)
+                p.Gui.BackgroundTransparency = .4 + (math.sin(phase * .9 + p.Phase) + 1) * .2
+            end
+        end)
+    end
+    local function setHidden(value)
+        hidden = value == true
+        displayName.Text = hidden and '' or player.DisplayName
+        username.Text = hidden and '' or '@' .. player.Name
+        mask.Visible = hidden
+        slash.Visible, slashBack.Visible = hidden, hidden
+        eye:SetAttribute('NicknameHidden', hidden)
+        updateAnimation()
+    end
+    connect(eye.Activated, function()setHidden(not hidden)end)
+    connect(window:GetPropertyChangedSignal('Visible'), updateAnimation)
+    connect(gui:GetPropertyChangedSignal('Enabled'), updateAnimation)
+    connect(player:GetPropertyChangedSignal('DisplayName'), function()if not hidden then displayName.Text = player.DisplayName end end)
+    RegisterUnloadCallback(stop)
+    setHidden(true)
+end
+
 task.spawn(function()
     local success,image=pcall(Players.GetUserThumbnailAsync,Players,player.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size100x100)
     if success and alive then avatar.Image=image end
@@ -1676,6 +1752,7 @@ local serial = 0
 local function idFor(tab, group, name)
     if name=='Generator Colors by Progress'then return 'N4_ESP_GeneratorColorsByProgress'end
     if group=='ESP Outlines'then return ('N4_ESP_Outlines_'..tostring(name)):gsub('[^%w_]','_')end
+    if group=='Item Skinchanger'then return ('N4_Visual_ItemSkinchanger_'..tostring(name)):gsub('[^%w_]','_')end
     if tab=='ESP'then tab='Visual'end
     serial += 1
     return ("N4_" .. tab .. "_" .. group .. "_" .. tostring(name) .. "_" .. serial):gsub("[^%w_]", "_")
