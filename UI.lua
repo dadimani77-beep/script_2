@@ -1500,7 +1500,7 @@ function Window:CreateESPPreview(tab,data)
     data=data or {}
     local page=tab.Frame
     local host=frame(window,0,0,260,layoutHeight,bg)
-    host.Name='ESPPreview';host.Position=UDim2.new(1,12,0,0);host.Size=UDim2.new(0,260,1,0);host.Visible=false
+    host.Name='ESPPreview';host.Position=UDim2.new(1,12,0,24);host.Size=UDim2.new(0,260,1,-48);host.Visible=false
     corner(host,2);stroke(host,Color3.fromRGB(60,60,60),0)
     local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,16),Size=UDim2.new(1,-28,1,-32),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
     local world=make('WorldModel',viewport,{Name='PreviewWorld'})

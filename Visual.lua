@@ -103,6 +103,9 @@ end
 function Visual.ClearGeneratorBars()
     for generator in pairs(Visual.ESP.generatorBars)do Visual.RemoveGeneratorBar(generator)end
 end
+local GENERATOR_BAR_WIDTH,GENERATOR_BAR_HEIGHT,GENERATOR_TEXT_SIZE=72,8,13
+local GENERATOR_SEGMENTS,GENERATOR_BAR_PADDING=12,2
+local GENERATOR_INNER_WIDTH=GENERATOR_BAR_WIDTH-GENERATOR_BAR_PADDING*2
 function Visual.EnsureGeneratorBar(generator,progress)
     if not Visual.ESP.showGeneratorPercent then Visual.RemoveGeneratorBar(generator);return end
     if not Drawing or type(Drawing.new)~='function'then return end
@@ -115,10 +118,10 @@ function Visual.EnsureGeneratorBar(generator,progress)
             return object
         end
         local ok=pcall(function()
-            entry.Background=draw('Square',{Filled=true,Color=Color3.fromRGB(24,25,26),Transparency=.94,Size=Vector2.new(84,8),Visible=false,ZIndex=20})
-            entry.Border=draw('Square',{Filled=false,Thickness=1,Color=Color3.fromRGB(58,60,63),Transparency=1,Size=Vector2.new(84,8),Visible=false,ZIndex=22})
-            entry.Text=draw('Text',{Size=10,Font=2,Center=true,Outline=true,Color=Color3.fromRGB(208,211,214),Transparency=1,Visible=false,ZIndex=23})
-            for i=1,12 do entry.Segments[i]=draw('Square',{Filled=true,Color=Color3.fromRGB(198,203,207),Transparency=1,Visible=false,ZIndex=21})end
+            entry.Background=draw('Square',{Filled=true,Color=Color3.fromRGB(24,25,26),Transparency=.94,Size=Vector2.new(GENERATOR_BAR_WIDTH,GENERATOR_BAR_HEIGHT),Visible=false,ZIndex=20})
+            entry.Border=draw('Square',{Filled=false,Thickness=1,Color=Color3.fromRGB(58,60,63),Transparency=1,Size=Vector2.new(GENERATOR_BAR_WIDTH,GENERATOR_BAR_HEIGHT),Visible=false,ZIndex=22})
+            entry.Text=draw('Text',{Size=GENERATOR_TEXT_SIZE,Font=2,Center=true,Outline=true,Color=Color3.fromRGB(208,211,214),Transparency=1,Visible=false,ZIndex=23})
+            for i=1,GENERATOR_SEGMENTS do entry.Segments[i]=draw('Square',{Filled=true,Color=Color3.fromRGB(198,203,207),Transparency=1,Visible=false,ZIndex=21})end
         end)
         if not ok then for _,object in ipairs(entry.Objects)do pcall(function()object:Remove()end)end;return end
         Visual.ESP.generatorBars[generator]=entry
@@ -157,32 +160,34 @@ function Visual.RenderGeneratorBars(dt)
             if entry.Shown then for _,object in ipairs(entry.Objects)do object.Visible=false end;entry.Shown=false end
             continue
         end
-        local previous=entry.Progress
         entry.Progress+=(entry.Target-entry.Progress)*(1-math.exp(-12*math.min(dt,.1)))
         if math.abs(entry.Target-entry.Progress)<.0005 then entry.Progress=entry.Target end
         local p=entry.Progress
-        local left=math.floor(math.clamp(projected.X,44,math.max(44,view.X-44))-42)
-        local top=math.floor(math.clamp(projected.Y-11,15,math.max(15,view.Y-10)))
+        local left=math.floor(math.clamp(projected.X,GENERATOR_BAR_WIDTH/2+2,math.max(GENERATOR_BAR_WIDTH/2+2,view.X-GENERATOR_BAR_WIDTH/2-2))-GENERATOR_BAR_WIDTH/2)
+        local top=math.floor(math.clamp(projected.Y-GENERATOR_BAR_HEIGHT-3,GENERATOR_TEXT_SIZE+3,math.max(GENERATOR_TEXT_SIZE+3,view.Y-GENERATOR_BAR_HEIGHT-2)))
         local moved=not entry.Shown or entry.Left~=left or entry.Top~=top
-        local changed=not entry.Shown or math.abs((entry.LastProgress or -1)-p)>.0005
+        local changed=not entry.Shown or entry.LastTarget~=entry.Target or math.abs((entry.LastProgress or -1)-p)>.0005
         if moved then
             entry.Background.Position=Vector2.new(left,top);entry.Border.Position=entry.Background.Position
-            entry.Text.Position=Vector2.new(left+42,top-13)
-            for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+2+(i-1)*80/12,top+2)end
+            entry.Text.Position=Vector2.new(left+GENERATOR_BAR_WIDTH/2,top-GENERATOR_TEXT_SIZE-3)
+            for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+GENERATOR_BAR_PADDING+(i-1)*GENERATOR_INNER_WIDTH/GENERATOR_SEGMENTS,top+GENERATOR_BAR_PADDING)end
             entry.Left,entry.Top=left,top
         end
         if changed then
-            local percent=math.floor(p*100+.5)
+            local target=math.clamp(entry.Target,0,1)
+            local percent=target>=.99999 and 100 or math.floor(target*100+1e-6)
+            local color=Visual.GetGeneratorColor(p)
+            entry.Text.Color=color
             if entry.Percent~=percent then entry.Text.Text=percent..'%';entry.Percent=percent end
             for i,segment in ipairs(entry.Segments)do
-                local fraction=math.clamp(p*12-(i-1),0,1)
-                segment.Size=Vector2.new((80/12-1.5)*fraction,4);segment.Visible=fraction>0
+                local fraction=math.clamp(p*GENERATOR_SEGMENTS-(i-1),0,1)
+                segment.Size=Vector2.new((GENERATOR_INNER_WIDTH/GENERATOR_SEGMENTS-1.5)*fraction,GENERATOR_BAR_HEIGHT-GENERATOR_BAR_PADDING*2);segment.Color=color;segment.Visible=fraction>0
             end
             if Visual.ESP.generatorProgressColors then
                 local highlight=generator:FindFirstChild('Liquidation_Highlight')
                 if highlight then highlight.FillColor=Visual.GetGeneratorColor(p)end
             end
-            entry.LastProgress=p
+            entry.LastProgress=p;entry.LastTarget=entry.Target
         end
         if not entry.Shown then entry.Background.Visible=true;entry.Border.Visible=true;entry.Text.Visible=true;entry.Shown=true end
     end
