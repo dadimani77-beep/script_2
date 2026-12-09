@@ -5,6 +5,7 @@ local UIEnvironment = setmetatable({}, {__index = getfenv()})
 local NativeUI = (function()
 local runtimeEnv=getgenv and getgenv()or _G
 if runtimeEnv.LiquidationN4UI then pcall(runtimeEnv.LiquidationN4UI.Destroy)end
+local GUI_VERSION = 'v0.2'
 local SHOW_LOGO_ON_PC = false
 
 return {Exports={"userInputService","TweenService","Players","RunService","ReplicatedStorage","Workspace","StarterGui","GuiService","LocalPlayer","PlayerGui","GetGuiParent","GuiParent","IsMobileDevice","IS_MOBILE","SHOW_RESTORE_BUTTON","NexusUI","ScriptUnloaded","ScriptConnections","UnloadCallbacks","GuiConnections","TrackGuiConnection","TrackScriptConnection","RegisterUnloadCallback","PRIME_TIER","IS_PREMIUM_USER","Clamp","MAIN_WINDOW_TRANSPARENCY","GUI_BUTTON_TRANSPARENCY","GUI_PANEL_TRANSPARENCY","GUI_OVERLAY_TRANSPARENCY","GUI_DISABLED_TRANSPARENCY","ACCENT","COLOR_WINDOW","COLOR_TOPBAR","COLOR_GROUP","COLOR_CONTROL","COLOR_BORDER","COLOR_TEXT","COLOR_TEXT_DIM","COLOR_ON_ACCENT","ApplyButtonStyle","CreateClickButton","ConnectClick","windowSize","Window","Tabs","currentCloseKey","waitingForKey","SettingsSection","keybindRow","keybindRowCorner","keybindTitle","keybindHint","keybindBadge","keybindBadgeCorner","keybindBadgeStroke","keybindBadgeLabel","UpdateKeybindBadge","SetGUIKey","BeginKeyBinding"},Init=function()
@@ -247,7 +248,7 @@ end
 local function releaseMouse()
     if not mouseOwned then mouseModal.Visible=false;return end
     mouseOwned=false;mouseModal.Visible=false;releaseCursor()
-    if matchMouse then UIS.MouseBehavior=savedMouseBehavior end;UIS.MouseIconEnabled=savedMouseIcon
+    if matchMouse then UIS.MouseBehavior=savedMouseBehavior;UIS.MouseIconEnabled=false else UIS.MouseIconEnabled=savedMouseIcon end
 end
 local function updateMatchMouse()
     local team=player.Team
@@ -352,6 +353,11 @@ frame(sidebar,0,30,282,1,Color3.fromRGB(43,44,44))
 frame(sidebar,0,106,282,1,Color3.fromRGB(43,44,44))
 local brand=label(sidebar,'L I Q U I D A T I O N',22,37,238,23,11,Color3.fromRGB(238,240,238))
 brand.Name='LiquidationWordmark'
+do
+    local version=label(sidebar,GUI_VERSION,224,40,44,18,10,muted)
+    version.Name='GUIVersion';version.TextXAlignment=Enum.TextXAlignment.Right
+    api.Version=GUI_VERSION
+end
 brand.FontFace=Font.new('rbxasset://fonts/families/Michroma.json',Enum.FontWeight.Regular,Enum.FontStyle.Normal)
 brand.TextColor3=Color3.new(1,1,1)
 make('UIGradient',brand,{Name='LiquidationMonochrome',Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(65,65,65)),ColorSequenceKeypoint.new(.48,Color3.new(1,1,1)),ColorSequenceKeypoint.new(1,Color3.fromRGB(105,105,105))}),Rotation=0})

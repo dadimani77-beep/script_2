@@ -441,7 +441,7 @@ CombatGroup:CreateSeparator({Text = `Auto Parry`});
 
 CombatGroup:CreateToggle({
     Name = `Auto Parry`,
-    Description = "Parries detected windups and swings when the nearby killer faces you.",
+    Description = "Parries detected nearby killer windups and swings.",
     Default = false,
     Callback = function(Value)
         if Value then SurvivorModule.AutoParry.Enable() else SurvivorModule.AutoParry.Disable() end;

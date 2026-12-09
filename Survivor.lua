@@ -1101,7 +1101,7 @@ local AutoParry = (function()
     local function discover()
         if os.clock()-lastDiscover<.25 or type(getgc)~='function'then return end
         lastDiscover=os.clock()
-        local ok,objects=pcall(getgc,true);if not ok then return end
+        local ok,objects=pcall(getgc,true);if not ok then ok,objects=pcall(getgc)end;if not ok or type(objects)~='table'then return end
         local found={}
         local token=generation
         for i,object in ipairs(objects)do
@@ -1136,32 +1136,74 @@ local AutoParry = (function()
         for _,context in ipairs(contexts)do
             if context.character==character and context.tool and context.tool:IsDescendantOf(character)then
                 local ok,can=pcall(function()return context:CanUse()end)
-                if not ok or not can then return false end
-                nextInput=os.clock()+.12
-                task.spawn(function()if enabled and context.character==localPlayer.Character then pcall(function()context:Parry()end)end end)
-                return true
+                if ok and not can then return false end
+                if ok and can and type(context.Parry)=='function'then
+                    local failed=false
+                    local token=generation
+                    nextInput=os.clock()+.12
+                    task.spawn(function()
+                        if enabled and token==generation and context.character==localPlayer.Character then
+                            local success=pcall(context.Parry,context)
+                            if not success then failed=true;nextInput=0 end
+                        end
+                    end)
+                    if not failed then return true end
+                end
             end
         end
         local tool=character:FindFirstChildOfClass('Tool')
         if not tool or not(tool.Name:lower():find('parry',1,true)or tool.Name:lower():find('dagger',1,true))then return false end
         if hum.Health<hum.MaxHealth*.5 then return false end
         local input=Liquidation.Services.VirtualInputManager
-        if not input then return false end
         local camera=workspace.CurrentCamera
-        local center=camera and camera.ViewportSize*.5 or Vector2.new(1,1)
-        local key='MouseButton2'
-        if keybinds and type(keybinds.getRaw)=='function'then local ok,value=pcall(keybinds.getRaw,'item');if ok and type(value)=='string'then key=value end end
-        local mouse=key:match('^MouseButton([123])$')
-        local ok
-        if mouse then
-            local button=tonumber(mouse)-1
-            releaseInput=function()input:SendMouseButtonEvent(center.X,center.Y,button,false,game,0)end
-            ok=pcall(input.SendMouseButtonEvent,input,center.X,center.Y,button,true,game,0)
-        else
-            local success,code=pcall(function()return Enum.KeyCode[key]end)
-            if not success or not code then return false end
-            releaseInput=function()input:SendKeyEvent(false,code,false,game)end
-            ok=pcall(input.SendKeyEvent,input,true,code,false,game)
+        local view=camera and camera.ViewportSize or Vector2.new(640,480)
+        local gui=localPlayer:FindFirstChildOfClass('PlayerGui')
+        local mobile=gui and gui:FindFirstChild('Survivor-mob')
+        local controls=mobile and mobile:FindFirstChild('Controls')
+        local itemButton=controls and controls:FindFirstChild('Gui-mob')
+        local ok=false
+        if itemButton and itemButton:IsA('ImageButton')and mobile.Enabled and itemButton.Visible then
+            local point=itemButton.AbsolutePosition+itemButton.AbsoluteSize*.5
+            local inset=Vector2.new()
+            pcall(function()inset=game:GetService('GuiService'):GetGuiInset()end)
+            local screenPoint=point+(mobile.IgnoreGuiInset and Vector2.new()or inset)
+            if type(firesignal)=='function'then
+                local failed=false
+                local token=generation
+                local began={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(point.X,point.Y,0)}
+                task.spawn(function()
+                    if not enabled or token~=generation or localPlayer.Character~=character then return end
+                    local success=pcall(function()
+                        firesignal(itemButton.InputBegan,began)
+                        firesignal(itemButton.MouseButton1Down,screenPoint.X,screenPoint.Y)
+                    end)
+                    if not success then failed=true end
+                end)
+                ok=not failed
+            end
+            if not ok and input then
+                releaseInput=function()input:SendMouseButtonEvent(screenPoint.X,screenPoint.Y,0,false,game,0)end
+                ok=pcall(input.SendMouseButtonEvent,input,screenPoint.X,screenPoint.Y,0,true,game,0)
+            end
+        elseif input then
+            -- Send desktop item input away from the open hub and its preview.
+            local point=Vector2.new(math.max(1,view.X-3),math.max(1,view.Y*.5))
+            local key=localPlayer:GetAttribute('kb_item')
+            if type(key)~='string'or key==''then
+                key='MouseButton2'
+                if keybinds and type(keybinds.getRaw)=='function'then local success,value=pcall(keybinds.getRaw,'item');if success and type(value)=='string'then key=value end end
+            end
+            local mouse=key:match('^MouseButton([123])$')
+            if mouse then
+                local button=tonumber(mouse)-1
+                releaseInput=function()input:SendMouseButtonEvent(point.X,point.Y,button,false,game,0)end
+                ok=pcall(input.SendMouseButtonEvent,input,point.X,point.Y,button,true,game,0)
+            else
+                local success,code=pcall(function()return Enum.KeyCode[key]end)
+                if not success or not code then return false end
+                releaseInput=function()input:SendKeyEvent(false,code,false,game)end
+                ok=pcall(input.SendKeyEvent,input,true,code,false,game)
+            end
         end
         if not ok then release();return false end
         pressed=true;nextInput=os.clock()+.12
@@ -1177,9 +1219,6 @@ local AutoParry = (function()
         if not enemyHum or enemyHum.Health<=0 or not track.IsPlaying then return end
         local offset=a.Position-b.Position
         if offset.Magnitude>range then return end
-        local horizontal=Vector3.new(offset.X,0,offset.Z)
-        local look=b.CFrame.LookVector;look=Vector3.new(look.X,0,look.Z)
-        if horizontal.Magnitude>.05 and (look.Magnitude<.01 or look.Unit:Dot(horizontal.Unit)<.6)then return end
         sight.FilterDescendantsInstances={localPlayer.Character,record.Character}
         if offset.Magnitude>.05 and workspace:Raycast(b.Position,offset,sight)then return end
         if invoke()then entry.Fired=true end
@@ -1272,8 +1311,11 @@ local AutoParry = (function()
             if killers then for _,object in ipairs(killers:GetDescendants())do learnAnimation(object)end end
             local folder=rs:FindFirstChild('Modules');folder=folder and folder:FindFirstChild('Survivors')
             local module=folder and folder:FindFirstChild('KeybindsConfig')
-            if module then local ok,value=pcall(require,module);if ok and type(value)=='table'then keybinds=value end end
-            while enabled and token==generation do pcall(discover);task.wait(3)end
+            if module then task.spawn(function()
+                local ok,value=pcall(require,module)
+                if enabled and token==generation and ok and type(value)=='table'then keybinds=value end
+            end)end
+            while enabled and token==generation do pcall(discover);task.wait(1.5)end
         end)
         return true
     end
