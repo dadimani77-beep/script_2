@@ -1500,7 +1500,7 @@ function Window:CreateESPPreview(tab,data)
     data=data or {}
     local page=tab.Frame
     local host=frame(window,0,0,260,layoutHeight,bg)
-    host.Name='ESPPreview';host.Position=UDim2.new(1,12,0,24);host.Size=UDim2.new(0,260,1,-48);host.Visible=false
+    host.Name='ESPPreview';host.Position=UDim2.new(1,12,0,24);host.Size=UDim2.new(0,260,1,-109);host.Visible=false
     corner(host,2);stroke(host,Color3.fromRGB(60,60,60),0)
     local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,16),Size=UDim2.new(1,-28,1,-32),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
     local world=make('WorldModel',viewport,{Name='PreviewWorld'})
@@ -1607,7 +1607,7 @@ function Window:CreateESPPreview(tab,data)
         if not redraw then return end
         redraw=false;lastViewX,lastViewY,lastYaw,lastPitch=view.X,view.Y,yaw,pitch
         local tangent,aspect=math.tan(math.rad(camera.FieldOfView/2)),view.X/view.Y
-        local depth=math.max(size.Y/(2*tangent),size.X/(2*tangent*aspect))*1.28+size.Z*.5
+        local depth=math.max(size.Y/(2*tangent),size.X/(2*tangent*aspect))*1.55+size.Z*.5
         local orbit=Vector3.new(math.sin(yaw)*math.cos(pitch),math.sin(pitch),-math.cos(yaw)*math.cos(pitch))*depth
         camera.CFrame=CFrame.lookAt(bounds.Position+orbit,bounds.Position)
         local focal=view.Y/(2*tangent)

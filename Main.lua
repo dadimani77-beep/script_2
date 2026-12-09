@@ -441,7 +441,7 @@ CombatGroup:CreateSeparator({Text = `Auto Parry`});
 
 CombatGroup:CreateToggle({
     Name = `Auto Parry`,
-    Description = "Parries nearby killer attacks as their swing animation starts.",
+    Description = "Parries detected windups and swings when the nearby killer faces you.",
     Default = false,
     Callback = function(Value)
         if Value then SurvivorModule.AutoParry.Enable() else SurvivorModule.AutoParry.Disable() end;
@@ -462,6 +462,8 @@ CombatGroup:CreateSlider({
 CombatGroup:CreateToggle({
     Name = `Visual Parry Range`,
     Default = false,
+    Color = SurvivorModule.ParryCircleVisual.GetColor(),
+    ColorCallback = function(value)SurvivorModule.ParryCircleVisual.SetColor(value)end,
     Callback = function(Value)
         if Value then SurvivorModule.ParryCircleVisual.Enable() else SurvivorModule.ParryCircleVisual.Disable() end;
     end,
