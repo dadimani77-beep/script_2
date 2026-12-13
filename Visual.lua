@@ -1952,6 +1952,61 @@ Visual.PerkESP=(function()
             for _,record in pairs(records)do refresh(record)end
         end)
     end
+    function api.GetDiagnostics()
+        local report={Version='v0.10',Players={},MatchResults={Present=false}}
+        local function relevant(name)
+            name=name:lower()
+            return name:find('perk',1,true)or name:find('loadout',1,true)
+        end
+        local function snapshot(node)
+            if not node then return {Present=false} end
+            local result={Present=true,AttributeKeys={},PerkAttributes={},Nodes={}}
+            local function attributes(target)
+                local keys,values={},{}
+                for key,value in pairs(target:GetAttributes())do
+                    keys[#keys+1]=key
+                    if relevant(key) then values[key]=tostring(value):sub(1,2048) end
+                end
+                table.sort(keys)
+                return keys,values
+            end
+            result.AttributeKeys,result.PerkAttributes=attributes(node)
+            local queue={{Node=node,Path='',Depth=0}};local index=1
+            while index<=#queue and index<=512 do
+                local current=queue[index];index+=1
+                if current.Depth<4 then
+                    for _,child in ipairs(current.Node:GetChildren())do
+                        local path=current.Path..'/'..child.Name
+                        if relevant(child.Name)or relevant(current.Path)then
+                            if #result.Nodes<32 then
+                                local keys,values=attributes(child)
+                                local item={Path=path,Class=child.ClassName,AttributeKeys=keys,PerkAttributes=values}
+                                if child:IsA('StringValue')then item.Value=child.Value:sub(1,2048)end
+                                if child:IsA('ImageLabel')or child:IsA('ImageButton')then item.Image=child.Image end
+                                result.Nodes[#result.Nodes+1]=item
+                            end
+                        end
+                        if #queue<512 then queue[#queue+1]={Node=child,Path=path,Depth=current.Depth+1}end
+                    end
+                end
+            end
+            return result
+        end
+        local roster=rs:FindFirstChild('MatchResults')
+        if roster then
+            report.MatchResults={Present=true,Ready=roster:GetAttribute('Ready'),RoundId=roster:GetAttribute('RoundId'),EntryCount=#roster:GetChildren()}
+        end
+        for i,owner in ipairs(players:GetPlayers())do
+            if i>16 then break end
+            local entry=roster and roster:FindFirstChild(tostring(owner.UserId))
+            report.Players[#report.Players+1]={
+                Index=i,Self=owner==localPlayer,Team=owner.Team and owner.Team.Name or '',
+                Player=snapshot(owner),Character=snapshot(owner.Character),
+                MatchEntry=entry and {Perks=tostring(entry:GetAttribute('Perks')or ''):sub(1,2048),UserIdMatches=entry:GetAttribute('UserId')==owner.UserId}or {Present=false}
+            }
+        end
+        return http:JSONEncode(report)
+    end
     function api.SetShowNames(value)
         api.ShowNames=value==true
         if api.Enabled then for _,record in pairs(records)do refresh(record)end end
