@@ -1785,24 +1785,29 @@ Visual.VeilSpear=(function()
     local localPlayer=Liquidation.Player
     local rs=services.ReplicatedStorage
     local connections,flights,records={},{},{}
-    local mathModule,worldModule,folder,lastPreview,elapsed
+    local mathModule,worldModule,folder,overlay,lastPreview,elapsed
+    local revision=0
     local SEGMENTS=48
+    local LINE_WIDTH,NEAR_PLANE=2,.05
     local function vector(v)
         return typeof(v)=='Vector3'and v.X==v.X and v.Y==v.Y and v.Z==v.Z and v.Magnitude<1e7
     end
     local function role(player,kind)
-        return player.Team and player.Team.Name:lower():find(kind,1,true)~=nil
+        if player.Team and player.Team.Name:lower():find(kind,1,true)then return true end
+        local character=player.Character
+        return character and (character:HasTag(kind=='killer'and 'Killer'or 'Survivor')
+            or kind=='killer'and not not character:GetAttribute('Veil'))or false
     end
     local function aiming(character)
         if not character then return false end
         local mode=character:GetAttribute('spearmode')
         return mode=='spearing'or mode=='charging'or mode==true
-            or character:GetAttribute('Veil')==true and character:GetAttribute('Aiming')==true
+            or not not character:GetAttribute('Veil')
     end
     local function erase(key)
         local record=records[key]
         if record then
-            for _,part in ipairs(record.Lines)do part:Destroy()end
+            for _,line in pairs(record.Lines)do line:Destroy()end
             if record.Label then record.Label:Destroy()end
             records[key]=nil
         end
@@ -1811,14 +1816,22 @@ Visual.VeilSpear=(function()
         for key in pairs(records)do erase(key)end
         table.clear(flights);lastPreview=nil
         if folder then folder:Destroy();folder=nil end
+        if overlay then overlay:Destroy();overlay=nil end
     end
     local function ensure(key,source,preview)
         local record=records[key]
         if record then return record end
+        if not overlay or not overlay.Parent then
+            local gui=localPlayer:FindFirstChildOfClass('PlayerGui')
+            if not gui then return end
+            overlay=Instance.new('ScreenGui');overlay.Name='LiquidationVeilTrajectoryOverlay'
+            overlay.IgnoreGuiInset=true;overlay.ResetOnSpawn=false;overlay.DisplayOrder=20
+            overlay.ZIndexBehavior=Enum.ZIndexBehavior.Sibling;overlay.Parent=gui
+        end
         if not folder then
             folder=Instance.new('Folder');folder.Name='LiquidationVeilTrajectories';folder.Parent=workspace
         end
-        record={Lines={},Count=0};records[key]=record
+        record={Lines={},Points={},Preview=preview};records[key]=record
         if preview then
             local head=source:FindFirstChild('Head')or source:FindFirstChild('HumanoidRootPart')
             if head then
@@ -1833,39 +1846,71 @@ Visual.VeilSpear=(function()
         end
         return record
     end
-    local function segment(record,index,a,b,preview)
-        local length=(b-a).Magnitude
-        if length<.001 then return end
-        local part=record.Lines[index]
-        if not part then
-            part=Instance.new('Part');part.Name='SpearTrajectory'
-            part.Anchored=true;part.CanCollide=false;part.CanTouch=false;part.CanQuery=false;part.CastShadow=false
-            part.Material=Enum.Material.Neon;part.Color=api.Color;part.Parent=folder
-            record.Lines[index]=part
+    local function clip(a,b,view)
+        local delta=b-a
+        local first,last=0,1
+        local function edge(p,q)
+            if math.abs(p)<1e-8 then return q>=0 end
+            local t=q/p
+            if p<0 then if t>last then return false end;first=math.max(first,t)
+            else if t<first then return false end;last=math.min(last,t)end
+            return true
         end
-        part.Size=Vector3.new(.055,.055,length)
-        part.CFrame=CFrame.lookAt((a+b)*.5,b)
-        part.Transparency=preview and .4 or .12
+        if edge(-delta.X,a.X)and edge(delta.X,view.X-a.X)
+            and edge(-delta.Y,a.Y)and edge(delta.Y,view.Y-a.Y)then
+            return a+delta*first,a+delta*last
+        end
+    end
+    local function segment(record,index,a,b,camera)
+        local line=record.Lines[index]
+        local x,y=camera:WorldToViewportPoint(a),camera:WorldToViewportPoint(b)
+        if x.Z<=NEAR_PLANE and y.Z<=NEAR_PLANE then if line then line.Visible=false end;return end
+        if x.Z<=NEAR_PLANE then a=a+(b-a)*((NEAR_PLANE-x.Z)/(y.Z-x.Z));x=camera:WorldToViewportPoint(a)
+        elseif y.Z<=NEAR_PLANE then b=a+(b-a)*((NEAR_PLANE-x.Z)/(y.Z-x.Z));y=camera:WorldToViewportPoint(b)end
+        local start,finish=clip(Vector2.new(x.X,x.Y),Vector2.new(y.X,y.Y),camera.ViewportSize)
+        if not start or (finish-start).Magnitude<.5 then if line then line.Visible=false end;return end
+        if not line then
+            line=Instance.new('Frame');line.Name='SpearTrajectory'
+            line.AnchorPoint=Vector2.new(.5,.5);line.BorderSizePixel=0
+            line.Active=false;line.ZIndex=2;line.Parent=overlay;record.Lines[index]=line
+        end
+        local delta=finish-start
+        line.Size=UDim2.fromOffset(delta.Magnitude,LINE_WIDTH)
+        line.Position=UDim2.fromOffset((start.X+finish.X)*.5,(start.Y+finish.Y)*.5)
+        line.Rotation=math.deg(math.atan2(delta.Y,delta.X))
+        line.BackgroundColor3=api.Color;line.BackgroundTransparency=record.Preview and .15 or 0
+        line.Visible=true
+    end
+    local function render()
+        local camera=workspace.CurrentCamera
+        for _,record in pairs(records)do
+            local count=0
+            if camera and camera.ViewportSize.X>0 and camera.ViewportSize.Y>0 then
+                for i=1,#record.Points-1 do
+                    segment(record,i,record.Points[i],record.Points[i+1],camera);count=i
+                end
+            end
+            for index,line in pairs(record.Lines)do if index>count then line.Visible=false end end
+        end
     end
     local function draw(key,source,origin,velocity,age,preview)
         local record=ensure(key,source,preview)
+        if not record then return end
         local now=os.clock()
         if preview and record.Origin and (record.Origin-origin).Magnitude<.025 and (record.Velocity-velocity).Magnitude<.025 and now<(record.RefreshAt or 0)then return end
         record.Origin=origin;record.Velocity=velocity;record.RefreshAt=now+.4
         local life=math.clamp(tonumber(mathModule.MaxLife)or 4,.1,8)
-        local count=0
         local from=mathModule.position(origin,velocity,age)
+        table.clear(record.Points);record.Points[1]=from
         local step=(life-age)/SEGMENTS
         for i=1,SEGMENTS do
             local to=mathModule.position(origin,velocity,age+step*i)
             local hit=worldModule.cast(from,to,source)
             if hit and vector(hit.Position)then to=hit.Position end
-            if (to-from).Magnitude>.001 then count+=1;segment(record,count,from,to,preview)end
+            if (to-from).Magnitude>.001 then record.Points[#record.Points+1]=to end
             if hit then break end
             from=to
         end
-        for i=count+1,record.Count do if record.Lines[i]then record.Lines[i].Transparency=1 end end
-        record.Count=math.max(count,record.Count)
     end
     local function launch(kind,packet)
         if not api.Enabled or type(packet)~='table'or packet.Id==nil then return end
@@ -1900,6 +1945,7 @@ Visual.VeilSpear=(function()
         if chosen then
             local head=chosen:FindFirstChild('Head')or chosen:FindFirstChild('HumanoidRootPart')
             local look=chosen:GetAttribute('CamLook')
+            if not vector(look)or look.Magnitude<=.01 then look=head.CFrame.LookVector end
             if vector(look)and look.Magnitude>.01 then
                 look=look.Unit
                 local origin=head.Position+look*(tonumber(mathModule.SpawnOffset)or 3)
@@ -1914,6 +1960,7 @@ Visual.VeilSpear=(function()
         end
     end
     function api.SetEnabled(value)
+        revision+=1;local token=revision
         for _,connection in ipairs(connections)do connection:Disconnect()end
         table.clear(connections);clear();api.Enabled=false
         if value~=true then return end
@@ -1922,6 +1969,7 @@ Visual.VeilSpear=(function()
         if not veil then warn('[Veil Trajectory] Veil modules unavailable');return end
         local ok,mathValue=pcall(require,veil:FindFirstChild('SpearMath'))
         local worldOk,worldValue=pcall(require,veil:FindFirstChild('SpearWorld'))
+        if token~=revision then return end
         if not ok or not worldOk or type(mathValue)~='table'or type(mathValue.position)~='function'or type(worldValue)~='table'or type(worldValue.cast)~='function'then
             warn('[Veil Trajectory] Projectile modules unavailable');return
         end
@@ -1934,6 +1982,7 @@ Visual.VeilSpear=(function()
             elapsed+=dt;if elapsed<.1 then return end;elapsed=0
             update()
         end)
+        connections[#connections+1]=services.RunService.RenderStepped:Connect(render)
     end
     return api
 end)()
