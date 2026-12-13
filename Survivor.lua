@@ -1272,13 +1272,6 @@ local AutoParry = (function()
     end
     local function Enable()
         if enabled then return true end
-        local expansion=Liquidation.Modules and Liquidation.Modules.Expansion
-        if expansion and expansion.Flags and expansion.Flags.NativeAutoParry then
-            expansion.Set('NativeAutoParry',false)
-            for _,option in pairs(Liquidation.Library and Liquidation.Library.Options or {})do
-                if option.Title=='Animation Auto Parry'and option.Value then option:SetValue(false)end
-            end
-        end
         enabled=true;generation+=1;nextInput=0;lastDiscover=-math.huge;Liquidation.States.AutoParryEnabled=true
         table.insert(connections,players.PlayerAdded:Connect(add));table.insert(connections,players.PlayerRemoving:Connect(remove))
         table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();disconnect(localConnections);table.clear(pending);table.clear(contexts)end))
