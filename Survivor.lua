@@ -1073,7 +1073,6 @@ local AutoParry = (function()
         ['79310600168078'] = 'attackfr',
         ['93902163029544'] = 'lungehold',
     }
-    local PARRY_ANIMATION_TIME = .01
     local unknownIds={}
     local function log(message)
         print('[AutoParry] '..message)
@@ -1153,13 +1152,12 @@ local AutoParry = (function()
         return true
     end
     local function tryAttack(record,track,entry)
-        if not enabled or entry.Fired or os.clock()<entry.NotBefore then return end
+        if not enabled or entry.Fired then return end
         if not isSurvivorTeam()then note(entry,'role','Skipped: own role is not Survivor');return end
         if not killer(record.Player,record.Character)then note(entry,'enemyrole','Skipped: target is no longer Killer');return end
         local a,b=root(localPlayer.Character),root(record.Character)
         if not a or not b then note(entry,'root','Skipped: own or Killer root missing');return end
         if not track.IsPlaying then note(entry,'stopped','Skipped: animation stopped');return end
-        if (track.TimePosition or 0)<PARRY_ANIMATION_TIME then return end
         local offset=a.Position-b.Position
         if offset.Magnitude>range then note(entry,'range',('Skipped: distance %.1f > range %.1f'):format(offset.Magnitude,range));return end
         local character=localPlayer.Character
@@ -1194,15 +1192,10 @@ local AutoParry = (function()
         log('Detected ID '..id..' | '..PARRY_ANIMATIONS[id]..(' | time %.3fs'):format(track.TimePosition or 0))
         local position=tonumber(track.TimePosition)or 0
         if position>.15 then log('ID '..id..' | skipped: detected late (>0.15s)');return end
-        local speed=math.max(math.abs(tonumber(track.Speed)or 1),.05)
-        local delay=math.max(0,(PARRY_ANIMATION_TIME-position)/speed)
         local now=os.clock()
-        local entry={Record=record,Id=id,Track=track,At=now,NotBefore=now+delay,Deadline=now+delay+.12,Fired=false}
+        local entry={Record=record,Id=id,Track=track,At=now,Deadline=now+.12,Fired=false}
         pending[track]=entry
-        local token=generation
-        task.delay(delay,function()
-            if enabled and token==generation and pending[track]==entry then tryAttack(record,track,entry)end
-        end)
+        tryAttack(record,track,entry)
     end
     local function bindCharacter(record,character)
         disconnect(record.CharacterConnections)
@@ -1240,7 +1233,7 @@ local AutoParry = (function()
     local function Enable()
         if enabled then return true end
         table.clear(unknownIds)
-        log(('Enabled | trigger 0.01s | range %.1f'):format(range))
+        log(('Enabled | trigger on animation detection | range %.1f'):format(range))
         enabled=true;generation+=1;nextInput=0;Liquidation.States.AutoParryEnabled=true
         table.insert(connections,players.PlayerAdded:Connect(add));table.insert(connections,players.PlayerRemoving:Connect(remove))
         table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();table.clear(pending)end))
@@ -1251,7 +1244,7 @@ local AutoParry = (function()
                 if entry.Fired then pending[track]=nil
                 elseif not track.IsPlaying or now>entry.Deadline or entry.Record.Character~=entry.Record.Player.Character then
                     local reason=not track.IsPlaying and 'animation stopped' or entry.Record.Character~=entry.Record.Player.Character and 'Killer character replaced' or 'trigger window expired'
-                    note(entry,'expired','Not triggered: '..reason..'; last reason: '..(entry.LastReason or 'animation has not reached 0.01s'))
+                    note(entry,'expired','Not triggered: '..reason..'; last reason: '..(entry.LastReason or 'attack input was not sent'))
                     pending[track]=nil
                 else tryAttack(entry.Record,track,entry)end
             end
@@ -2178,7 +2171,7 @@ local visibleAt
 local wakeVersion=0
 local queueAttempt,startVisible
 local frameSerial=0
-local triggerDelay=.13
+local triggerDelay=.155
 local character,sourceScript,checkGui,check,line,goal,remote,startEvent,handler,inputHandler,normalContext
 local connections={}
 local completed={}

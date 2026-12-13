@@ -107,6 +107,7 @@ end
 local GENERATOR_BAR_WIDTH,GENERATOR_BAR_HEIGHT,GENERATOR_TEXT_SIZE=100,18,14
 local GENERATOR_SEGMENTS,GENERATOR_BAR_PADDING=12,1
 local GENERATOR_MIN_WIDTH=40
+local GENERATOR_SCALE_NEAR,GENERATOR_SCALE_FAR,GENERATOR_MIN_SCALE=35,180,.55
 function Visual.EnsureGeneratorBar(generator,progress)
     if not Visual.ESP.showGeneratorPercent then Visual.RemoveGeneratorBar(generator);return end
     if not Drawing or type(Drawing.new)~='function'then return end
@@ -157,7 +158,8 @@ function Visual.RenderGeneratorBars(dt)
         local anchor=entry.Anchor
         local projected=anchor and camera:WorldToViewportPoint(anchor)
         local center=entry.Center and camera:WorldToViewportPoint(entry.Center)or projected
-        local visible=projected and center and projected.Z>.05 and center.Z>.05 and center.X>=-60 and center.X<=view.X+60 and center.Y>=-80 and center.Y<=view.Y+80 and (anchor-camera.CFrame.Position).Magnitude<=1000
+        local distance=anchor and (anchor-camera.CFrame.Position).Magnitude
+        local visible=projected and center and projected.Z>.05 and center.Z>.05 and center.X>=-60 and center.X<=view.X+60 and center.Y>=-80 and center.Y<=view.Y+80 and distance<=1000
         if not visible then
             if entry.Shown then for _,object in ipairs(entry.Objects)do object.Visible=false end;entry.Shown=false end
             continue
@@ -165,7 +167,15 @@ function Visual.RenderGeneratorBars(dt)
         entry.Progress+=(entry.Target-entry.Progress)*(1-math.exp(-12*math.min(dt,.1)))
         if math.abs(entry.Target-entry.Progress)<.0005 then entry.Progress=entry.Target end
         local p=entry.Progress
-        local width=GENERATOR_BAR_WIDTH
+        local distanceRatio=math.clamp((distance-GENERATOR_SCALE_NEAR)/(GENERATOR_SCALE_FAR-GENERATOR_SCALE_NEAR),0,1)
+        distanceRatio=distanceRatio*distanceRatio*(3-2*distanceRatio)
+        local scale=1-(1-GENERATOR_MIN_SCALE)*distanceRatio
+        local height=math.max(10,math.floor(GENERATOR_BAR_HEIGHT*scale+.5))
+        local textSize=math.max(9,math.floor(GENERATOR_TEXT_SIZE*scale+.5))
+        local gap=math.max(2,math.floor(3*scale+.5))
+        local minWidth=math.max(28,math.floor(GENERATOR_MIN_WIDTH*scale+.5))
+        local maxWidth=math.min(math.floor(140*scale+.5),math.max(minWidth,view.X-4))
+        local width=math.floor(GENERATOR_BAR_WIDTH*scale+.5)
         if entry.BodyFrame and entry.BodySize then
             local cf,size=entry.BodyFrame,entry.BodySize
             local function projectedExtent(axis)
@@ -175,24 +185,25 @@ function Visual.RenderGeneratorBars(dt)
             local leftEdge=camera:WorldToViewportPoint(anchor-cameraRight*halfWidth)
             local rightEdge=camera:WorldToViewportPoint(anchor+cameraRight*halfWidth)
             if leftEdge.Z>.05 and rightEdge.Z>.05 then
-                width=math.floor(math.clamp(math.abs(rightEdge.X-leftEdge.X)*.82,GENERATOR_MIN_WIDTH,math.min(140,math.max(GENERATOR_MIN_WIDTH,view.X-4)))+.5)
+                width=math.floor(math.clamp(math.abs(rightEdge.X-leftEdge.X)*.82,minWidth,maxWidth)+.5)
             end
         end
         local innerWidth=width-GENERATOR_BAR_PADDING*2
         local segmentCount=math.min(GENERATOR_SEGMENTS,math.max(1,math.floor(innerWidth/4)))
-        local resized=entry.Width~=width
+        local resized=entry.Width~=width or entry.Height~=height or entry.TextSize~=textSize or entry.Gap~=gap
         local left=math.floor(math.clamp(projected.X,width/2+2,math.max(width/2+2,view.X-width/2-2))-width/2)
-        local top=math.floor(math.clamp(projected.Y-GENERATOR_BAR_HEIGHT-3,GENERATOR_TEXT_SIZE+3,math.max(GENERATOR_TEXT_SIZE+3,view.Y-GENERATOR_BAR_HEIGHT-2)))
+        local top=math.floor(math.clamp(projected.Y-height-gap,textSize+gap,math.max(textSize+gap,view.Y-height-2)))
         local moved=not entry.Shown or resized or entry.Left~=left or entry.Top~=top
         local changed=not entry.Shown or resized or entry.LastTarget~=entry.Target or math.abs((entry.LastProgress or -1)-p)>.0005
         if resized then
-            entry.Background.Size=Vector2.new(width,GENERATOR_BAR_HEIGHT)
+            entry.Background.Size=Vector2.new(width,height)
             entry.Border.Size=entry.Background.Size
-            entry.Width=width
+            entry.Text.Size=textSize
+            entry.Width,entry.Height,entry.TextSize,entry.Gap=width,height,textSize,gap
         end
         if moved then
             entry.Background.Position=Vector2.new(left,top);entry.Border.Position=entry.Background.Position
-            entry.Text.Position=Vector2.new(left+width/2,top-GENERATOR_TEXT_SIZE-3)
+            entry.Text.Position=Vector2.new(left+width/2,top-textSize-gap)
             for i,segment in ipairs(entry.Segments)do segment.Position=Vector2.new(left+GENERATOR_BAR_PADDING+math.floor((math.min(i,segmentCount)-1)*innerWidth/segmentCount),top+GENERATOR_BAR_PADDING)end
             entry.Left,entry.Top=left,top
         end
@@ -210,7 +221,7 @@ function Visual.RenderGeneratorBars(dt)
                     local finish=math.floor(i*innerWidth/segmentCount)-(i<segmentCount and 1 or 0)
                     filled=math.clamp(filledPixels-start,0,finish-start)
                 end
-                segment.Size=Vector2.new(filled,GENERATOR_BAR_HEIGHT-GENERATOR_BAR_PADDING*2);segment.Color=color;segment.Visible=filled>0
+                segment.Size=Vector2.new(filled,height-GENERATOR_BAR_PADDING*2);segment.Color=color;segment.Visible=filled>0
             end
             if Visual.ESP.generatorProgressColors then
                 local highlight=generator:FindFirstChild('Liquidation_Highlight')
