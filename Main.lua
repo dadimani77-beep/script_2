@@ -49,7 +49,9 @@ _G.Liquidation = {
         InstantHealRunning = false,
         SilentHealRunning = false,
         autoHealEnabled = false,
+        SelfRecoveryEnabled = false,
         autoSkillEnabled = false,
+        instantSkillEnabled = false,
         SpeedVaultEnabled = false,
         SpeedHackAttrEnabled = false,
         VaultDistanceEnabled = false,
@@ -447,6 +449,13 @@ CombatGroup:CreateToggle({
     end,
 });
 
+CombatGroup:CreateToggle({
+    Name = 'Veil Spear Trajectory',
+    Default = false,
+    Description = 'Shows a normal-throw aim estimate, then the replicated launch trajectory. Charge is not estimated.',
+    Callback = function(value)VisualModule.VeilSpear.SetEnabled(value)end,
+});
+
 CombatGroup:CreateSeparator({Text = `Other`});
 
 CombatGroup:CreateToggle({
@@ -612,6 +621,23 @@ HealingGroup:CreateToggle({
     end,
 });
 
+local RecoveryToggle
+RecoveryToggle = HealingGroup:CreateToggle({
+    Name = `Self Recovery (Experimental)`,
+    Description = `Uses native recovery while downed and stationary`,
+    Default = false,
+    Callback = function(value)
+        if value then
+            if not SurvivorModule.SelfRecovery.Enable() and RecoveryToggle then RecoveryToggle:Set(false) end
+        else SurvivorModule.SelfRecovery.Disable() end
+    end,
+})
+local RecoveryStatus = HealingGroup:CreateLabel({Text = `Recovery: OFF`})
+SurvivorModule.SelfRecovery.OnStatusChanged = function(value) RecoveryStatus:SetDesc("Recovery: " .. value) end
+SurvivorModule.SelfRecovery.OnChanged = function(value)
+    if RecoveryToggle and RecoveryToggle.Value ~= value then RecoveryToggle:Set(value) end
+end
+
 --// ── Generators ── //--
 local GeneratorGroup = SurvivorTab:CreateGroup({
     Name = `Generators`,
@@ -619,13 +645,32 @@ local GeneratorGroup = SurvivorTab:CreateGroup({
     Column = `Right`,
 });
 
-GeneratorGroup:CreateToggle({
+local PerfectSkillToggle, InstantSkillToggle
+local function SyncSkillToggles()
+    local perfect = SurvivorModule.AutoPerfectSkill.IsEnabled()
+    local instant = SurvivorModule.InstantSkillCheck.IsEnabled()
+    if PerfectSkillToggle and PerfectSkillToggle.Value ~= perfect then PerfectSkillToggle:Set(perfect) end
+    if InstantSkillToggle and InstantSkillToggle.Value ~= instant then InstantSkillToggle:Set(instant) end
+end
+SurvivorModule.AutoPerfectSkill.OnChanged = SyncSkillToggles
+SurvivorModule.InstantSkillCheck.OnChanged = SyncSkillToggles
+PerfectSkillToggle = GeneratorGroup:CreateToggle({
     Name = `Auto Perfect Skill`,
     Default = false,
     Callback = function(Value)
-        if Value then SurvivorModule.AutoPerfectSkill.Enable() else SurvivorModule.AutoPerfectSkill.Disable() end;
+        if Value then SurvivorModule.AutoPerfectSkill.Enable() else SurvivorModule.AutoPerfectSkill.Disable() end
+        SyncSkillToggles()
     end,
-});
+})
+InstantSkillToggle = GeneratorGroup:CreateToggle({
+    Name = `Instant Skill Check`,
+    Description = `Instant perfect checks for generators`,
+    Default = false,
+    Callback = function(Value)
+        if Value then SurvivorModule.InstantSkillCheck.Enable() else SurvivorModule.InstantSkillCheck.Disable() end
+        SyncSkillToggles()
+    end,
+})
 
 --// ── Attributes ── //--
 local AttrGroup = SurvivorTab:CreateGroup({

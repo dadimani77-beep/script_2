@@ -1767,6 +1767,166 @@ Visual.ItemSkinchanger = (function()
     return api
 end)()
 
+Visual.VeilSpear=(function()
+    local api={Enabled=false,Color=Color3.fromRGB(180,204,223)}
+    local services=Liquidation.Services
+    local players=services.Players
+    local localPlayer=Liquidation.Player
+    local rs=services.ReplicatedStorage
+    local connections,flights,records={},{},{}
+    local mathModule,worldModule,folder,lastPreview,elapsed
+    local SEGMENTS=48
+    local function vector(v)
+        return typeof(v)=='Vector3'and v.X==v.X and v.Y==v.Y and v.Z==v.Z and v.Magnitude<1e7
+    end
+    local function role(player,kind)
+        return player.Team and player.Team.Name:lower():find(kind,1,true)~=nil
+    end
+    local function aiming(character)
+        if not character then return false end
+        local mode=character:GetAttribute('spearmode')
+        return mode=='spearing'or mode=='charging'or mode==true
+            or character:GetAttribute('Veil')==true and character:GetAttribute('Aiming')==true
+    end
+    local function erase(key)
+        local record=records[key]
+        if record then
+            for _,part in ipairs(record.Lines)do part:Destroy()end
+            if record.Label then record.Label:Destroy()end
+            records[key]=nil
+        end
+    end
+    local function clear()
+        for key in pairs(records)do erase(key)end
+        table.clear(flights);lastPreview=nil
+        if folder then folder:Destroy();folder=nil end
+    end
+    local function ensure(key,source,preview)
+        local record=records[key]
+        if record then return record end
+        if not folder then
+            folder=Instance.new('Folder');folder.Name='LiquidationVeilTrajectories';folder.Parent=workspace
+        end
+        record={Lines={},Count=0};records[key]=record
+        if preview then
+            local head=source:FindFirstChild('Head')or source:FindFirstChild('HumanoidRootPart')
+            if head then
+                local label=Instance.new('BillboardGui');label.Name='VeilAimEstimate';label.Adornee=head
+                label.Size=UDim2.fromOffset(240,20);label.StudsOffsetWorldSpace=Vector3.new(0,2,0)
+                label.AlwaysOnTop=true;label.Parent=folder
+                local text=Instance.new('TextLabel');text.Size=UDim2.fromScale(1,1);text.BackgroundTransparency=1
+                text.Font=Enum.Font.RobotoMono;text.TextSize=11;text.TextColor3=api.Color
+                text.TextStrokeTransparency=.3;text.Text='Veil aim: normal throw estimate';text.Parent=label
+                record.Label=label
+            end
+        end
+        return record
+    end
+    local function segment(record,index,a,b,preview)
+        local length=(b-a).Magnitude
+        if length<.001 then return end
+        local part=record.Lines[index]
+        if not part then
+            part=Instance.new('Part');part.Name='SpearTrajectory'
+            part.Anchored=true;part.CanCollide=false;part.CanTouch=false;part.CanQuery=false;part.CastShadow=false
+            part.Material=Enum.Material.Neon;part.Color=api.Color;part.Parent=folder
+            record.Lines[index]=part
+        end
+        part.Size=Vector3.new(.055,.055,length)
+        part.CFrame=CFrame.lookAt((a+b)*.5,b)
+        part.Transparency=preview and .4 or .12
+    end
+    local function draw(key,source,origin,velocity,age,preview)
+        local record=ensure(key,source,preview)
+        local now=os.clock()
+        if preview and record.Origin and (record.Origin-origin).Magnitude<.025 and (record.Velocity-velocity).Magnitude<.025 and now<(record.RefreshAt or 0)then return end
+        record.Origin=origin;record.Velocity=velocity;record.RefreshAt=now+.4
+        local life=math.clamp(tonumber(mathModule.MaxLife)or 4,.1,8)
+        local count=0
+        local from=mathModule.position(origin,velocity,age)
+        local step=(life-age)/SEGMENTS
+        for i=1,SEGMENTS do
+            local to=mathModule.position(origin,velocity,age+step*i)
+            local hit=worldModule.cast(from,to,source)
+            if hit and vector(hit.Position)then to=hit.Position end
+            if (to-from).Magnitude>.001 then count+=1;segment(record,count,from,to,preview)end
+            if hit then break end
+            from=to
+        end
+        for i=count+1,record.Count do if record.Lines[i]then record.Lines[i].Transparency=1 end end
+        record.Count=math.max(count,record.Count)
+    end
+    local function launch(kind,packet)
+        if not api.Enabled or type(packet)~='table'or packet.Id==nil then return end
+        if kind=='stop'then flights[packet.Id]=nil;erase(packet.Id);return end
+        if kind~='launch'then return end
+        local source=packet.Source
+        if typeof(source)~='Instance'or not source:IsA('Model')or source==localPlayer.Character then return end
+        if not vector(packet.Origin)or not vector(packet.Direction)or packet.Direction.Magnitude<.001 then return end
+        if type(packet.Speed)~='number'or packet.Speed~=packet.Speed or packet.Speed<=0 or packet.Speed>1000 then return end
+        if type(packet.LaunchTime)~='number'or packet.LaunchTime~=packet.LaunchTime then return end
+        -- SpearState is the game's replicated launch notification; never send a request.
+        local count=0;for _ in pairs(flights)do count+=1 end
+        if count>=4 and not flights[packet.Id]then return end
+        flights[packet.Id]={Source=source,Origin=packet.Origin,Velocity=packet.Direction*packet.Speed,LaunchTime=packet.LaunchTime}
+    end
+    local function update()
+        if not role(localPlayer,'survivor')then clear();return end
+        local own=localPlayer.Character
+        local ownRoot=own and own:FindFirstChild('HumanoidRootPart')
+        if not ownRoot then clear();return end
+        local chosen,distance
+        for _,player in ipairs(players:GetPlayers())do
+            local character=player.Character
+            local root=character and character:FindFirstChild('HumanoidRootPart')
+            local hum=character and character:FindFirstChildOfClass('Humanoid')
+            if player~=localPlayer and role(player,'killer')and root and hum and hum.Health>0 and aiming(character)then
+                local d=(root.Position-ownRoot.Position).Magnitude
+                if d<=300 and (not distance or d<distance)then chosen=character;distance=d end
+            end
+        end
+        if chosen~=lastPreview then erase('preview');lastPreview=chosen end
+        if chosen then
+            local head=chosen:FindFirstChild('Head')or chosen:FindFirstChild('HumanoidRootPart')
+            local look=chosen:GetAttribute('CamLook')
+            if vector(look)and look.Magnitude>.01 then
+                look=look.Unit
+                local origin=head.Position+look*(tonumber(mathModule.SpawnOffset)or 3)
+                draw('preview',chosen,origin,look*mathModule.Speed,0,true)
+            else erase('preview')end
+        end
+        local now=workspace:GetServerTimeNow()
+        for id,flight in pairs(flights)do
+            local age=math.max(0,now-flight.LaunchTime)
+            if not flight.Source.Parent or age>=mathModule.MaxLife then flights[id]=nil;erase(id)
+            else draw(id,flight.Source,flight.Origin,flight.Velocity,age,false)end
+        end
+    end
+    function api.SetEnabled(value)
+        for _,connection in ipairs(connections)do connection:Disconnect()end
+        table.clear(connections);clear();api.Enabled=false
+        if value~=true then return end
+        local modules=rs:FindFirstChild('Modules');local killers=modules and modules:FindFirstChild('Killers')
+        local veil=killers and killers:FindFirstChild('Veil')
+        if not veil then warn('[Veil Trajectory] Veil modules unavailable');return end
+        local ok,mathValue=pcall(require,veil:FindFirstChild('SpearMath'))
+        local worldOk,worldValue=pcall(require,veil:FindFirstChild('SpearWorld'))
+        if not ok or not worldOk or type(mathValue)~='table'or type(mathValue.position)~='function'or type(worldValue)~='table'or type(worldValue.cast)~='function'then
+            warn('[Veil Trajectory] Projectile modules unavailable');return
+        end
+        mathModule,worldModule=mathValue,worldValue
+        local remotes=rs:FindFirstChild('Remotes');local killerRemotes=remotes and remotes:FindFirstChild('Killers')
+        local veilRemotes=killerRemotes and killerRemotes:FindFirstChild('Veil');local event=veilRemotes and veilRemotes:FindFirstChild('SpearState')
+        api.Enabled=true;elapsed=0
+        if event and event:IsA('RemoteEvent')then connections[#connections+1]=event.OnClientEvent:Connect(launch)end
+        connections[#connections+1]=services.RunService.Heartbeat:Connect(function(dt)
+            elapsed+=dt;if elapsed<.1 then return end;elapsed=0
+            update()
+        end)
+    end
+    return api
+end)()
+
 Visual.PerkESP=(function()
     local api={Enabled=false,ShowNames=false}
     local players=Liquidation.Services.Players
@@ -2015,6 +2175,7 @@ Visual.PerkESP=(function()
 end)()
 
 function Visual.Cleanup()
+    Visual.VeilSpear.SetEnabled(false)
     Visual.PerkESP.SetEnabled(false)
     Visual.ItemSkinchanger.Disable()
     Visual.ItemSkinchanger.SetStatusCallback(nil)

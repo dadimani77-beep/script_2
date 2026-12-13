@@ -144,194 +144,52 @@ end)()
 -- SPEAR CROSSHAIR - -
 
 local SpearCrosshair = (function()
-    local enabled = false
-    local crosshairFrame, crosshairX, crosshairY
-    local teamListeners = {}
-    local attributeListener = nil
-    local renderConnection = nil
-    
-    local function createCrosshair()
-        if crosshairFrame then return end
-        
-        local screenGui = Instance.new("ScreenGui")
-        screenGui.Name = "SpearCrosshair"
-        screenGui.ResetOnSpawn = false
-        screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        screenGui.Parent = Liquidation.Player:WaitForChild("PlayerGui")
-
-        crosshairFrame = Instance.new("Frame")
-        crosshairFrame.Name = "CrosshairFrame"
-        crosshairFrame.BackgroundTransparency = 1
-        crosshairFrame.Size = UDim2.new(0, 40, 0, 40)
-        crosshairFrame.Position = UDim2.new(0.5, -20, 0.5, -20)
-        crosshairFrame.Visible = false
-        crosshairFrame.Parent = screenGui
-        
-        crosshairX = Instance.new("Frame")
-        crosshairX.Name = "CrosshairX"
-        crosshairX.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
-        crosshairX.BorderSizePixel = 0
-        crosshairX.Size = UDim2.new(1, 0, 0, 2)
-        crosshairX.Position = UDim2.new(0, 0, 0.5, -1)
-        crosshairX.Parent = crosshairFrame
-        
-        crosshairY = Instance.new("Frame")
-        crosshairY.Name = "CrosshairY"
-        crosshairY.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
-        crosshairY.BorderSizePixel = 0
-        crosshairY.Size = UDim2.new(0, 2, 1, 0)
-        crosshairY.Position = UDim2.new(0.5, -1, 0, 0)
-        crosshairY.Parent = crosshairFrame
+    local enabled,gui,mark=false,nil,nil
+    local connections={}
+    local function destroy()
+        if gui then gui:Destroy()end
+        gui,mark=nil,nil
     end
-    
-    local function destroyCrosshair()
-        if crosshairFrame and crosshairFrame.Parent then
-            crosshairFrame.Parent:Destroy()
-        end
-        crosshairFrame = nil
-        crosshairX = nil
-        crosshairY = nil
-    end
-    
-    local function updateCrosshairVisibility()
-        if not crosshairFrame then return end
-        
-        local character = Liquidation.Player.Character
-        local shouldShow = false
-        
-        if enabled and isKillerTeam() and character then
-            local spearMode = character:GetAttribute("spearmode")
-            shouldShow = spearMode == "spearing"
-        end
-        
-        crosshairFrame.Visible = shouldShow
-    end
-    
-    local function setupAttributeListener()
-        if attributeListener then
-            attributeListener:Disconnect()
-            attributeListener = nil
-        end
-        
-        if enabled and isKillerTeam() then
-            local character = Liquidation.Player.Character
-            if character then
-                attributeListener = character:GetAttributeChangedSignal("spearmode"):Connect(function()
-                    updateCrosshairVisibility()
-                end)
-                updateCrosshairVisibility()
+    local function update()
+        local character=Liquidation.Player.Character
+        local mode=character and character:GetAttribute('spearmode')
+        local aiming=mode=='spearing'or mode=='charging'or mode==true
+            or character and character:GetAttribute('Veil')==true and character:GetAttribute('Aiming')==true
+        local hum=character and character:FindFirstChildOfClass('Humanoid')
+        local show=enabled and isKillerTeam()and aiming and hum and hum.Health>0
+        if not show then if gui then gui.Enabled=false end;return end
+        if not gui then
+            local parent=Liquidation.Player:FindFirstChildOfClass('PlayerGui')
+            if not parent then return end
+            gui=Instance.new('ScreenGui');gui.Name='SpearCrosshair';gui.ResetOnSpawn=false
+            gui.IgnoreGuiInset=true;gui.DisplayOrder=40;gui.Parent=parent
+            mark=Instance.new('Frame');mark.Name='CrosshairFrame';mark.BackgroundTransparency=1
+            mark.AnchorPoint=Vector2.new(.5,.5);mark.Position=UDim2.fromScale(.5,.5);mark.Size=UDim2.fromOffset(24,24);mark.Parent=gui
+            for _,shape in ipairs({{0,11,7,2},{17,11,7,2},{11,0,2,7},{11,17,2,7}})do
+                local line=Instance.new('Frame');line.BorderSizePixel=0;line.BackgroundColor3=Color3.fromRGB(221,227,224)
+                line.Position=UDim2.fromOffset(shape[1],shape[2]);line.Size=UDim2.fromOffset(shape[3],shape[4]);line.Parent=mark
+                local outline=Instance.new('UIStroke');outline.Color=Color3.new(0,0,0);outline.Thickness=1;outline.Transparency=.25;outline.Parent=line
             end
         end
+        gui.Enabled=true
     end
-    
-    local function onCharacterAdded(character)
-        task.wait(0.5) 
-        setupAttributeListener()
+    local function Disable()
+        enabled=false;Liquidation.States.SpearCrosshairEnabled=false
+        for _,connection in ipairs(connections)do connection:Disconnect()end
+        table.clear(connections);destroy()
     end
-    
-    local function updateSpearCrosshairState()
-        if enabled and isKillerTeam() then
-            createCrosshair()
-            
-            setupAttributeListener()
-            
-            local charAddedConn = Liquidation.Player.CharacterAdded:Connect(onCharacterAdded)
-            table.insert(teamListeners, charAddedConn)
-            
-            if renderConnection then
-                renderConnection:Disconnect()
-            end
-            renderConnection = Liquidation.Services.RunService.RenderStepped:Connect(function()
-                if crosshairFrame then
-                            
-                    crosshairFrame.Position = UDim2.new(0.5, -20, 0.5, -20)
-                end
-            end)
-            
-            Killer.Connections.SpearCrosshairRender = renderConnection
-            
-            updateCrosshairVisibility()
-            
-        elseif enabled then
-            destroyCrosshair()
-            if attributeListener then
-                attributeListener:Disconnect()
-                attributeListener = nil
-            end
-            if Killer.Connections.SpearCrosshairRender then
-                Killer.Connections.SpearCrosshairRender:Disconnect()
-                Killer.Connections.SpearCrosshairRender = nil
-            end
-        else
-            destroyCrosshair()
-            if attributeListener then
-                attributeListener:Disconnect()
-                attributeListener = nil
-            end
-            if Killer.Connections.SpearCrosshairRender then
-                Killer.Connections.SpearCrosshairRender:Disconnect()
-                Killer.Connections.SpearCrosshairRender = nil
-            end
-        end
-    end
-    
     local function Enable()
         if enabled then return end
-        enabled = true
-        Liquidation.States.SpearCrosshairEnabled = true
-        
-        for _, listener in ipairs(teamListeners) do
-            if type(listener) == "table" then
-                for _, conn in ipairs(listener) do
-                    Liquidation.safeDisconnect(conn)
-                end
-            else
-                Liquidation.safeDisconnect(listener)
-            end
-        end
-        
-        teamListeners = {}
-        
-        table.insert(teamListeners, setupTeamListener(updateSpearCrosshairState))
-        
-        updateSpearCrosshairState()
+        enabled=true;Liquidation.States.SpearCrosshairEnabled=true
+        local elapsed=0
+        connections[#connections+1]=Liquidation.Services.RunService.Heartbeat:Connect(function(dt)
+            elapsed+=dt;if elapsed<.05 then return end;elapsed=0;update()
+        end)
+        update()
     end
-    
-    local function Disable()
-        if not enabled then return end
-        enabled = false
-        Liquidation.States.SpearCrosshairEnabled = false
-        
-        destroyCrosshair()
-        
-        if attributeListener then
-            attributeListener:Disconnect()
-            attributeListener = nil
-        end
-        
-        if Killer.Connections.SpearCrosshairRender then
-            Killer.Connections.SpearCrosshairRender:Disconnect()
-            Killer.Connections.SpearCrosshairRender = nil
-        end
-        
-        for _, listener in ipairs(teamListeners) do
-            if type(listener) == "table" then
-                for _, conn in ipairs(listener) do
-                    Liquidation.safeDisconnect(conn)
-                end
-            else
-                Liquidation.safeDisconnect(listener)
-            end
-        end
-        teamListeners = {}
-    end
-    
-    return {
-        Enable = Enable,
-        Disable = Disable,
-        IsEnabled = function() return enabled end
-    }
+    return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end}
 end)()
+
 
 --  DOUBLE TAP --
 

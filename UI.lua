@@ -5,7 +5,7 @@ local UIEnvironment = setmetatable({}, {__index = getfenv()})
 local NativeUI = (function()
 local runtimeEnv=getgenv and getgenv()or _G
 if runtimeEnv.LiquidationN4UI then pcall(runtimeEnv.LiquidationN4UI.Destroy)end
-local GUI_VERSION = 'v0.17'
+local GUI_VERSION = 'v0.22'
 local SHOW_LOGO_ON_PC = false
 
 return {Exports={"userInputService","TweenService","Players","RunService","ReplicatedStorage","Workspace","StarterGui","GuiService","LocalPlayer","PlayerGui","GetGuiParent","GuiParent","IsMobileDevice","IS_MOBILE","SHOW_RESTORE_BUTTON","NexusUI","ScriptUnloaded","ScriptConnections","UnloadCallbacks","GuiConnections","TrackGuiConnection","TrackScriptConnection","RegisterUnloadCallback","PRIME_TIER","IS_PREMIUM_USER","Clamp","MAIN_WINDOW_TRANSPARENCY","GUI_BUTTON_TRANSPARENCY","GUI_PANEL_TRANSPARENCY","GUI_OVERLAY_TRANSPARENCY","GUI_DISABLED_TRANSPARENCY","ACCENT","COLOR_WINDOW","COLOR_TOPBAR","COLOR_GROUP","COLOR_CONTROL","COLOR_BORDER","COLOR_TEXT","COLOR_TEXT_DIM","COLOR_ON_ACCENT","ApplyButtonStyle","CreateClickButton","ConnectClick","windowSize","Window","Tabs","currentCloseKey","waitingForKey","SettingsSection","keybindRow","keybindRowCorner","keybindTitle","keybindHint","keybindBadge","keybindBadgeCorner","keybindBadgeStroke","keybindBadgeLabel","UpdateKeybindBadge","SetGUIKey","BeginKeyBinding"},Init=function()
@@ -503,6 +503,35 @@ local nav=make('ScrollingFrame',sidebar,{Name='Navigation',Position=UDim2.fromOf
 make('UIListLayout',nav,{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
 local tabStyles,selectedTab={},'Aim'
 local sidebarChildren,sidebarSelectors={},{}
+local sidebarGroups,sidebarExpanded,sidebarAnimations={},{},{}
+local function animateSubtabs(name,expanded)
+    local group=sidebarGroups[name]
+    sidebarExpanded[name]=expanded
+    if not group then return end
+    local previous=sidebarAnimations[name]
+    if previous and previous.Expanded==expanded then return end
+    if previous then
+        if previous.Connection then previous.Connection:Disconnect()end
+        previous.Tween:Cancel()
+    end
+    local entry={Expanded=expanded};sidebarAnimations[name]=entry
+    if expanded then group.Visible=true end
+    local count=#(sidebarChildren[name]or {})
+    local height=expanded and math.max(0,count*41-3)or 0
+    entry.Tween=TS:Create(group,TweenInfo.new(.24,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{
+        Size=UDim2.new(1,0,0,height),GroupTransparency=expanded and 0 or 1})
+    entry.Connection=entry.Tween.Completed:Connect(function()
+        if entry.Connection then entry.Connection:Disconnect();entry.Connection=nil end
+        if sidebarAnimations[name]==entry and not expanded then group.Visible=false end
+    end)
+    entry.Tween:Play()
+end
+RegisterUnloadCallback(function()
+    for _,entry in pairs(sidebarAnimations)do
+        if entry.Connection then entry.Connection:Disconnect()end
+        entry.Tween:Cancel()
+    end
+end)
 local confirmation
 local function dismissConfirmation()
     if confirmation then confirmation:Destroy();confirmation=nil end
@@ -544,14 +573,14 @@ connect(closeButton.Activated,function()confirmAction('unload')end)
 connect(UIS.InputBegan,function(input)
     if confirmation and input.KeyCode==Enum.KeyCode.Escape then dismissConfirmation()end
 end)
-local function selectTab(name,keepSubtab)
+local function selectTab(name,keepSubtab,clicked)
     if not pages[name] then return end
     if popup then popup:Destroy();popup=nil end
+    local expand=true
+    if clicked and selectedTab==name then expand=not sidebarExpanded[name]end
     selectedTab=name
     for key,page in pairs(pages)do page.Visible=key==name;if tabStyles[key]then tabStyles[key]()end end
-    for parent,children in pairs(sidebarChildren)do
-        for _,child in ipairs(children)do child.Visible=parent==name end
-    end
+    for parent in pairs(sidebarGroups)do animateSubtabs(parent,parent==name and expand)end
     if not keepSubtab and sidebarSelectors[name]then sidebarSelectors[name]('__main')end
     pageTitle.Text=name
 end
@@ -565,7 +594,8 @@ local function tab(name,kind,index)
     local function refresh()
         local selected=selectedTab==name
         local color=hover and Color3.fromRGB(246,248,247)or selected and textColor or muted
-        tween(caption,{TextColor3=color})
+        tween(caption,{TextColor3=color,Position=UDim2.fromOffset(hover and 55 or 51,0)})
+        tween(tabIcon,{Position=UDim2.fromOffset(hover and 29 or 25,12)})
         tween(b,{BackgroundTransparency=selected and .45 or hover and .72 or 1})
         for _,object in ipairs(tabIcon:GetChildren())do
             if object:IsA('ImageLabel')then tween(object,{ImageColor3=color,ImageTransparency=hover and 0 or selected and .06 or .18})
@@ -578,7 +608,7 @@ local function tab(name,kind,index)
     local page=make('ScrollingFrame',window,{Position=UDim2.fromOffset(294,77),Size=UDim2.fromOffset(562,555),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=2,ScrollBarImageColor3=muted,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,Visible=false})
     page.Size=UDim2.new(1,-306,1,-95)
     pages[name]=page;tabs[name]=b
-    connect(b.Activated,function()selectTab(name)end)
+    connect(b.Activated,function()selectTab(name,false,true)end)
     return page
 end
 local avatar=make('ImageLabel',sidebar,{Position=UDim2.fromOffset(43,574),Size=UDim2.fromOffset(32,32),BackgroundColor3=panel,Image=''})
@@ -906,32 +936,28 @@ function Window:AddTab(data)
         make('UIPadding',column,{PaddingBottom=UDim.new(0,12),PaddingRight=UDim.new(0,2)})
         object.Columns[i]=column
     end
-    object.Subtabs={};object.SubtabSections={}
+    object.Subtabs={};object.SubtabSections={};object.SubtabStyles={}
     local useSubtabs=name~='Settings'
     local function category(title)
         local t=title:lower()
-        if t:find('butcher',1,true)then return 'Butcher','style'end
         if name=='Survivor'then
             if t:find('combat',1,true)or t:find('parry',1,true)or t:find('pallet',1,true)then return 'Combat','killer'end
-            if t:find('healing',1,true)or t:find('survival',1,true)then return 'Healing','survivor'end
-            if t:find('automation',1,true)or t:find('interaction',1,true)then return 'Automation','grid'end
+            if t:find('healing',1,true)or t:find('survival',1,true)or t:find('automation',1,true)or t:find('interaction',1,true)then return 'Support','survivor'end
             if t:find('movement',1,true)or t:find('attribute',1,true)then return 'Movement','run'end
         elseif name=='Killer'then
             if t:find('combat',1,true)then return 'Combat','killer'end
             if t:find('commit',1,true)or t:find('map',1,true)then return 'Actions','grid'end
-            if t=='cure'then return 'Cure','style'end
-            if t:find('dash',1,true)or t=='veil'or t=='masked'or t:find('power',1,true)or t:find('abysswalker',1,true)then return 'Abilities','bolt'end
-        elseif name=='Items'or name=='Rage'then
-            if t:find('shield',1,true)then return 'Riot Shield','style'end
-            if t:find('twist',1,true)then return 'Twist of Fate','star'end
-            if t:find('dagger',1,true)or t:find('parry',1,true)then return 'Parrying Dagger','killer'end
-            if t:find('healing',1,true)or t:find('bandage',1,true)then return 'Healing','survivor'end
-            if t:find('dash',1,true)then return name=='Rage'and '__main'or 'Hidden Dash','bolt'end
+            if t:find('butcher',1,true)or t=='cure'or t:find('dash',1,true)or t=='veil'or t=='masked'or t:find('power',1,true)or t:find('abysswalker',1,true)then return 'Abilities','bolt'end
+        elseif name=='Items'then
+            if t:find('shield',1,true)or t:find('twist',1,true)or t:find('dagger',1,true)or t:find('parry',1,true)then return 'Combat','killer'end
+            if t:find('healing',1,true)or t:find('bandage',1,true)then return 'Support','survivor'end
+            if t:find('dash',1,true)or t:find('diagnostic',1,true)then return 'Utilities','gear'end
+        elseif name=='Rage'then
+            if t:find('shield',1,true)or t:find('twist',1,true)or t:find('dagger',1,true)or t:find('parry',1,true)or t:find('healing',1,true)or t:find('bandage',1,true)then return 'Items','grid'end
             if t:find('diagnostic',1,true)then return 'Diagnostics','gear'end
         elseif name=='Movement'then
             if t:find('camera',1,true)then return 'Camera','eye'end
-            if t:find('teleport',1,true)then return 'Teleport','globe'end
-            if t:find('fly',1,true)then return 'Flight','run'end
+            if t:find('teleport',1,true)or t:find('fly',1,true)then return 'Travel','run'end
         elseif name=='Visual'then
             if t:find('skin',1,true)then return 'Skinchanger','style'end
             if t:find('camera',1,true)or t:find('effect',1,true)then return 'Camera Effects','eye'end
@@ -949,12 +975,7 @@ function Window:AddTab(data)
     function object:SelectSubtab(title)
         if title~='__main'and not self.Subtabs[title]then return false end
         self.SelectedSubtab=title
-        for key,b in pairs(self.Subtabs)do
-            local chosen=key==title
-            tween(b,{BackgroundTransparency=chosen and .45 or 1})
-            local caption=b:FindFirstChild('Caption')
-            if caption then tween(caption,{TextColor3=chosen and textColor or muted})end
-        end
+        for _,refresh in pairs(self.SubtabStyles)do refresh()end
         for _,section in ipairs(self.SubtabSections)do section.Frame.Visible=section.Subtab==title end
         return true
     end
@@ -964,7 +985,11 @@ function Window:AddTab(data)
         local side=column=='Right'and 2 or column=='Left'and 1 or self.SectionCount%2==1 and 1 or 2
         local panel=frame(self.Columns[side],0,0,276,0);panel.Size=UDim2.new(1,0,0,0);panel.AutomaticSize=Enum.AutomaticSize.Y
         panel.BackgroundTransparency=0;panel.LayoutOrder=self.SectionCount;corner(panel,2);stroke(panel,Color3.fromRGB(55,55,55),0)
-        local content=frame(panel,0,8,276,0);content.Size=UDim2.new(1,0,0,0);content.AutomaticSize=Enum.AutomaticSize.Y;content.BackgroundTransparency=1
+        local sectionTitle=label(panel,title~=''and title or 'General',18,7,238,20,11,Color3.fromRGB(180,185,182))
+        sectionTitle.Name='SectionTitle';sectionTitle.Size=UDim2.new(1,-36,0,20)
+        sectionTitle.TextTruncate=Enum.TextTruncate.AtEnd
+        local divider=frame(panel,12,32,252,1,Color3.fromRGB(47,50,48));divider.Size=UDim2.new(1,-24,0,1)
+        local content=frame(panel,0,34,276,0);content.Size=UDim2.new(1,0,0,0);content.AutomaticSize=Enum.AutomaticSize.Y;content.BackgroundTransparency=1
         make('UIListLayout',content,{SortOrder=Enum.SortOrder.LayoutOrder})
         make('UIPadding',content,{PaddingBottom=UDim.new(0,8)})
         local section={Frame=panel,Content=content}
@@ -974,12 +999,40 @@ function Window:AddTab(data)
             if groupTitle~='__main'and not self.Subtabs[groupTitle]then
                 sidebarChildren[name]=sidebarChildren[name]or {}
                 local list=sidebarChildren[name]
-                local b=button(nav,'',0,0,258,32)
-                b.Size=UDim2.new(1,-22,0,32);b.Name='Subtab_'..name..'_'..groupTitle
-                b.LayoutOrder=tabs[name].LayoutOrder+#list+1;b.Visible=selectedTab==name;b.BackgroundTransparency=1
-                local caption=label(b,groupTitle,66,0,172,32,12,muted);caption.Name='Caption'
-                icon(b,kind,41,8,16)
+                local container=sidebarGroups[name]
+                if not container then
+                    container=make('CanvasGroup',nav,{Name='Subtabs_'..name,Size=UDim2.new(1,0,0,0),BackgroundTransparency=1,GroupTransparency=1,ClipsDescendants=true,Visible=false,LayoutOrder=tabs[name].LayoutOrder+1})
+                    make('UIListLayout',container,{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
+                    sidebarGroups[name]=container
+                end
+                local b=button(container,'',0,0,258,38)
+                b.Size=UDim2.new(1,-16,0,38);b.Name='Subtab_'..name..'_'..groupTitle
+                b.LayoutOrder=#list+1;b.BackgroundTransparency=1
+                local caption=label(b,groupTitle,66,0,172,38,14,muted);caption.Name='Caption'
+                local childIcon=icon(b,kind,40,9,20)
+                local hovered=false
+                local function refresh()
+                    local chosen=self.SelectedSubtab==groupTitle
+                    tween(b,{BackgroundTransparency=chosen and .45 or hovered and .72 or 1})
+                    tween(caption,{TextColor3=hovered and Color3.fromRGB(246,248,247)or chosen and textColor or muted,Position=UDim2.fromOffset(hovered and 70 or 66,0)})
+                    tween(childIcon,{Position=UDim2.fromOffset(hovered and 44 or 40,9)})
+                    for _,image in ipairs(childIcon:GetChildren())do
+                        if image:IsA('ImageLabel')then tween(image,{ImageTransparency=hovered and 0 or chosen and .06 or .18})end
+                    end
+                end
+                self.SubtabStyles[groupTitle]=refresh
+                connect(b.MouseEnter,function()hovered=true;refresh()end)
+                connect(b.MouseLeave,function()hovered=false;refresh()end)
                 list[#list+1]=b;self.Subtabs[groupTitle]=b
+                if selectedTab==name and sidebarExpanded[name]then
+                    local running=sidebarAnimations[name]
+                    if running then
+                        if running.Connection then running.Connection:Disconnect()end
+                        running.Tween:Cancel()
+                    end
+                    sidebarAnimations[name]=nil
+                    container.Size=UDim2.new(1,0,0,#list*41-3);container.GroupTransparency=0;container.Visible=true
+                end
                 connect(b.Activated,function()selectTab(name,true);self:SelectSubtab(groupTitle)end)
             end
             self:SelectSubtab(self.SelectedSubtab or '__main')
@@ -1036,7 +1089,8 @@ function Window:AddTab(data)
             end
         end
         for parent,children in pairs(sidebarChildren)do
-            for i,child in ipairs(children)do child.LayoutOrder=tabs[parent].LayoutOrder+i end
+            if sidebarGroups[parent]then sidebarGroups[parent].LayoutOrder=tabs[parent].LayoutOrder+1 end
+            for i,child in ipairs(children)do child.LayoutOrder=i end
         end
     end
     return object
@@ -1916,6 +1970,7 @@ local Library = {Native = UIEnvironment.NexusUI, Options = UIEnvironment.NexusUI
 local nativeWindow = UIEnvironment.Window
 local serial = 0
 local function idFor(tab, group, name)
+    if name=='Veil Spear Trajectory'then return 'N4_Survivor_VeilSpearTrajectory'end
     if name=='Generator Colors by Progress'then return 'N4_ESP_GeneratorColorsByProgress'end
     if group=='ESP Outlines'then return ('N4_ESP_Outlines_'..tostring(name)):gsub('[^%w_]','_')end
     if group=='Item Skinchanger'then return ('N4_Visual_ItemSkinchanger_'..tostring(name)):gsub('[^%w_]','_')end

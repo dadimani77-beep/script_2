@@ -1412,6 +1412,257 @@ local FakeParry = (function()
     }
 end)()
 
+local SelfRecovery = (function()
+    -- Порог взят из SurvivorProximity.scan; таймеры ограничивают попытки ввода.
+    local CONFIG = {DownedHealth = 50, Tick = 0.1, StartTimeout = 1, RetryDelay = 2,
+        HoldTimeout = 40, MaxAttempts = 3, SnapshotTimeout = 1, MovementEpsilon = 0.05}
+    local api = {}
+    local player = Liquidation.Player
+    local input = Liquidation.Services.UserInputService
+    local virtual = Liquidation.Services.VirtualInputManager
+    local enabled, starting, revision = false, false, 0
+    local heartbeat, charAdded, teamChanged
+    local hooks = {}
+    local character, proximity, snapshotAt, activeContext, held, nativeActions, ownedContext
+    local attempts, nextAttempt, pressedAt, accumulator = 0, 0, 0, 0
+    local status = "OFF"
+    local diagnostics = {Starts = 0, HealthGained = 0, Recovered = 0}
+
+    local function setStatus(value)
+        if status == value then return end
+        status = value
+        if api.OnStatusChanged then pcall(api.OnStatusChanged, value) end
+    end
+
+    local function release()
+        local active = held
+        held = nil
+        if not active then return end
+        pcall(function()
+            if active.Mouse ~= nil then
+                virtual:SendMouseButtonEvent(active.X, active.Y, active.Mouse, false, game, 0)
+            else
+                virtual:SendKeyEvent(false, active.Key, false, game)
+            end
+        end)
+        local context = ownedContext
+        ownedContext = nil
+        if context and nativeActions and context.character == player.Character
+            and context.script and context.script.Parent and context.script:GetAttribute("isHealing") == true then
+            pcall(nativeActions.stopHeal, context)
+        end
+        nextAttempt = os.clock() + CONFIG.RetryDelay
+    end
+
+    local function resetCharacter()
+        release()
+        character = player.Character
+        proximity, snapshotAt, activeContext = nil, nil, nil
+        attempts, nextAttempt, accumulator = 0, 0, 0
+    end
+
+    local function install(owner, key, observe)
+        local original = owner[key]
+        assert(type(original) == "function", "Recovery handler unavailable: " .. key)
+        local wrapper = function(...)
+            local result = table.pack(original(...))
+            if enabled then
+                -- Результаты штатного обработчика и его аргументы сохраняются.
+                local ok, err = pcall(observe, ...)
+                if not ok then diagnostics.LastError = tostring(err) end
+            end
+            return table.unpack(result, 1, result.n)
+        end
+        owner[key] = wrapper
+        hooks[#hooks + 1] = {Owner = owner, Key = key, Original = original, Wrapper = wrapper}
+    end
+
+    local function restore()
+        for i = #hooks, 1, -1 do
+            local entry = hooks[i]
+            if entry.Owner[entry.Key] == entry.Wrapper then entry.Owner[entry.Key] = entry.Original end
+        end
+        table.clear(hooks)
+    end
+
+    local function press()
+        if input:GetFocusedTextBox() then return false end
+        local raw = player:GetAttribute("kb_interact")
+        if type(raw) ~= "string" or raw == "" then raw = "MouseButton1" end
+        local active = {}
+        if raw == "MouseButton1" or raw == "MouseButton2" or raw == "MouseButton3" then
+            local mouseType = Enum.UserInputType[raw]
+            if input:IsMouseButtonPressed(mouseType) then return false end
+            local point = input:GetMouseLocation()
+            active.Mouse = raw == "MouseButton1" and 0 or raw == "MouseButton2" and 1 or 2
+            active.X, active.Y = point.X, point.Y
+        else
+            local ok, key = pcall(function() return Enum.KeyCode[raw] end)
+            if not ok or not key or key == Enum.KeyCode.Unknown or input:IsKeyDown(key) then return false end
+            active.Key = key
+        end
+        held = active
+        attempts += 1
+        pressedAt = os.clock()
+        local ok, err = pcall(function()
+            if active.Mouse ~= nil then
+                virtual:SendMouseButtonEvent(active.X, active.Y, active.Mouse, true, game, 0)
+            else
+                virtual:SendKeyEvent(true, active.Key, false, game)
+            end
+        end)
+        if not ok then diagnostics.LastError = tostring(err); release(); return false end
+        setStatus("Starting recovery")
+        return true
+    end
+
+    local function tick(dt)
+        accumulator += dt
+        if accumulator < CONFIG.Tick then return end
+        accumulator = 0
+        if player.Character ~= character then resetCharacter() end
+        if not isSurvivorTeam() then release(); setStatus("Waiting for Survivor team"); return end
+        local human = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not human or not root or human.Health <= 0 then release(); setStatus("Waiting for character"); return end
+        if human.Health > CONFIG.DownedHealth then
+            if diagnostics.StartHealth and diagnostics.Character == character then
+                diagnostics.HealthGained += math.max(0, human.Health - (diagnostics.LastHealth or human.Health))
+                diagnostics.LastHealth = human.Health
+                diagnostics.Recovered += 1
+                diagnostics.StartHealth = nil
+            end
+            release(); attempts = 0; activeContext = nil
+            setStatus("Waiting for downed state")
+            return
+        end
+        for _, name in ipairs({"IsHooked", "IsCarried", "Trapped"}) do
+            if character:GetAttribute(name) then release(); setStatus("Character is busy"); return end
+        end
+        local ragdoll = character:FindFirstChild("RagdollTrigger")
+        if ragdoll and ragdoll.Value then release(); setStatus("Waiting for ragdoll"); return end
+        if human.MoveDirection.Magnitude > CONFIG.MovementEpsilon or input:GetFocusedTextBox() then
+            release(); setStatus("Waiting while stationary"); return
+        end
+        local native = activeContext and activeContext.character == character and activeContext.script
+        if native and native.Parent and native.Enabled and native:GetAttribute("isHealing") == true then
+            local last = diagnostics.LastHealth or human.Health
+            diagnostics.HealthGained += math.max(0, human.Health - last)
+            diagnostics.LastHealth = human.Health
+            if held and os.clock() - pressedAt >= CONFIG.HoldTimeout then
+                release(); setStatus("Recovery timeout")
+            else
+                setStatus("Recovering: " .. tostring(math.floor(human.Health)))
+            end
+            return
+        end
+        activeContext = nil
+        if held then
+            if os.clock() - pressedAt >= CONFIG.StartTimeout then release(); setStatus("No recovery response") end
+            return
+        end
+        if attempts >= CONFIG.MaxAttempts then setStatus("Attempt limit: toggle to retry"); return end
+        if os.clock() < nextAttempt then return end
+        local context = proximity
+        if not context or context.character ~= character or not snapshotAt or os.clock() - snapshotAt > CONFIG.SnapshotTimeout then
+            setStatus("Waiting for recovery handler"); return
+        end
+        local nativeScript = context.script
+        if not nativeScript or not nativeScript.Parent or not nativeScript.Enabled then
+            setStatus("Waiting for recovery script"); return
+        end
+        -- Цель и доступность берём из штатного scan, ограничения не подменяем.
+        if not context.state or context.state.healTarget ~= root or context.state.isMoving then
+            setStatus("Waiting for native recovery"); return
+        end
+        if nativeScript:GetAttribute("isHealing") or nativeScript:GetAttribute("isRepairing") then return end
+        press()
+    end
+
+    function api.Disable()
+        revision += 1
+        enabled, starting = false, false
+        Liquidation.States.SelfRecoveryEnabled = false
+        release()
+        if heartbeat then heartbeat:Disconnect(); heartbeat = nil end
+        if charAdded then charAdded:Disconnect(); charAdded = nil end
+        if teamChanged then teamChanged:Disconnect(); teamChanged = nil end
+        restore()
+        proximity, snapshotAt, activeContext, character = nil, nil, nil, nil
+        nativeActions, ownedContext = nil, nil
+        diagnostics.StartHealth = nil
+        setStatus("OFF")
+        if api.OnChanged then pcall(api.OnChanged, false) end
+    end
+
+    function api.Enable()
+        if enabled then return true end
+        if starting then return false end
+        revision += 1
+        local token = revision
+        starting = true
+        setStatus("Loading recovery handlers")
+        local ok, proximityModule, actions = pcall(function()
+            local modules = Liquidation.Services.ReplicatedStorage:FindFirstChild("Modules")
+            local folder = modules and modules:FindFirstChild("Survivors")
+            assert(folder, "Survivor modules unavailable")
+            return require(folder:FindFirstChild("SurvivorProximity")), require(folder:FindFirstChild("SurvivorActions"))
+        end)
+        if token ~= revision then return false end
+        starting = false
+        if not ok or type(proximityModule) ~= "table" or type(actions) ~= "table"
+            or table.isfrozen(proximityModule) or table.isfrozen(actions) then
+            diagnostics.LastError = not ok and tostring(proximityModule) or "Recovery modules unavailable"
+            setStatus("Recovery handlers unavailable")
+            return false
+        end
+        local installed, err = pcall(function()
+            install(proximityModule, "scan", function(context)
+                if context.character == player.Character then proximity = context; snapshotAt = os.clock() end
+            end)
+            install(actions, "startHeal", function(context, target)
+                local current = player.Character
+                local human = current and current:FindFirstChildOfClass("Humanoid")
+                if context.character == current and current and human and human.Health > 0
+                    and human.Health <= CONFIG.DownedHealth and target == current:FindFirstChild("HumanoidRootPart")
+                    and context.script:GetAttribute("isHealing") == true then
+                    activeContext = context
+                    if held then ownedContext = context end
+                    diagnostics.Starts += 1
+                    diagnostics.Character = current
+                    diagnostics.StartHealth, diagnostics.LastHealth = human.Health, human.Health
+                end
+            end)
+            install(actions, "stopHeal", function(context)
+                if activeContext == context then activeContext = nil; release() end
+            end)
+        end)
+        if not installed then restore(); diagnostics.LastError = tostring(err); setStatus("Recovery hooks unavailable"); return false end
+        nativeActions = actions
+        enabled = true
+        Liquidation.States.SelfRecoveryEnabled = true
+        resetCharacter()
+        heartbeat = Liquidation.Services.RunService.Heartbeat:Connect(tick)
+        charAdded = player.CharacterAdded:Connect(resetCharacter)
+        teamChanged = player:GetPropertyChangedSignal("Team"):Connect(function()
+            release(); proximity, snapshotAt, activeContext = nil, nil, nil
+        end)
+        setStatus("Waiting for downed state")
+        if api.OnChanged then pcall(api.OnChanged, true) end
+        return true
+    end
+
+    function api.IsEnabled() return enabled end
+    function api.GetStatus() return status end
+    function api.GetDiagnostics()
+        local result = table.clone(diagnostics)
+        result.Status, result.Attempts = status, attempts
+        return result
+    end
+    return api
+end)()
+
+
 -- HEALING -- (instant heal and silent heal) 
 
 local healingStates = {
@@ -1910,105 +2161,469 @@ local GateTool = (function()
     return {Enable=Enable, Disable=Disable}
 end)()
 
--- ========== AUTO PERFECT SKILL ==========
+-- ========== SKILL CHECKS ==========
 
-local AutoPerfectSkill = (function()
-    local connection = nil
-    local teamListeners = {}
-
-    local function FindSkillCheckGUI()
-        local PlayerGui = Liquidation.Player:WaitForChild("PlayerGui")
-        local skillCheckGui = PlayerGui:FindFirstChild("SkillCheckPromptGui")
-        if skillCheckGui then
-            local checkPart = skillCheckGui:FindFirstChild("Check")
-            if checkPart then
-                local goalPart = checkPart:WaitForChild("Goal")
-                local linePart = checkPart:WaitForChild("Line")
-                return skillCheckGui, checkPart, goalPart, linePart
-            end
-        end
-        return nil
-    end
-
-    local function DisableGeneratorFail()
-        local char = Liquidation.getCharacter()
-        if char then
-            local skillCheckGen = char:FindFirstChild("Skillcheck-gen")
-            if skillCheckGen then skillCheckGen.Enabled = false end
-        end
-    end
-
-    local function PerformPerfectSkillCheck()
-        if not Liquidation.States.autoSkillEnabled or not isSurvivorTeam() then return end
-        local skillCheckGui, checkPart, goalPart, linePart = FindSkillCheckGUI()
-        if not skillCheckGui or not checkPart or not checkPart.Visible then return end
-        
-        local lineRot, goalRot = linePart.Rotation, goalPart.Rotation
-        local minRot, maxRot = (104 + goalRot) % 360, (114 + goalRot) % 360
-        if (minRot > maxRot and (lineRot >= minRot or lineRot <= maxRot)) or (lineRot >= minRot and lineRot <= maxRot) then
-            Liquidation.Services.VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
-            task.wait(0.01)
-            Liquidation.Services.VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
-            return true
-        end
-        return false
-    end
-
-    local function updateAutoSkill()
-        if connection then
-            connection:Disconnect()
-            connection = nil
-        end
-        
-        if Liquidation.States.autoSkillEnabled and isSurvivorTeam() then
-            connection = Liquidation.Services.RunService.Heartbeat:Connect(PerformPerfectSkillCheck)
-            DisableGeneratorFail()
-        end
-    end
-
-    local function Enable()
-        if Liquidation.States.autoSkillEnabled then return end
-        Liquidation.States.autoSkillEnabled = true
-        
-        for _, listener in ipairs(teamListeners) do
-            if type(listener) == "table" then
-                for _, conn in ipairs(listener) do
-                    Liquidation.safeDisconnect(conn)
-                end
-            else
-                Liquidation.safeDisconnect(listener)
-            end
-        end
-        
-        teamListeners = {}
-        
-        table.insert(teamListeners, setupTeamListener(updateAutoSkill))
-        
-        updateAutoSkill()
-    end
-
-    local function Disable()
-        Liquidation.States.autoSkillEnabled = false
-        
-        if connection then
-            connection:Disconnect()
-            connection = nil
-        end
-        
-        for _, listener in ipairs(teamListeners) do
-            if type(listener) == "table" then
-                for _, conn in ipairs(listener) do
-                    Liquidation.safeDisconnect(conn)
-                end
-            else
-                Liquidation.safeDisconnect(listener)
-            end
-        end
-        teamListeners = {}
-    end
-
-    return {Enable = Enable, Disable = Disable}
+local function createInstantSkillCore()
+    local env = type(getgenv) == "function" and getgenv() or _G
+    local player = Liquidation.Player
+    local UIS = Liquidation.Services.UserInputService
+    local RunService = Liquidation.Services.RunService
+    local storage = Liquidation.Services.ReplicatedStorage
+local InstantSkill=(function()
+local enabled,scanning,queued=false,false,false
+local epoch,nextScan,nextGC,count=0,0,0,0
+local status='OFF'
+local preparation
+local visibleAt
+local wakeVersion=0
+local queueAttempt,startVisible
+local frameSerial=0
+local triggerDelay=.13
+local character,sourceScript,checkGui,check,line,goal,remote,startEvent,handler,inputHandler,normalContext
+local connections={}
+local completed={}
+local diagnostics={}
+local perfectMinimum,perfectMaximum=102,116
+local rangeSource='saved client source'
+local observerKey='LiquidationVDInstantSkillObserverV5'
+local observer=env[observerKey]
+if type(observer)~='table'then observer={};env[observerKey]=observer end
+local function capture(self,...)
+local current=observer.Active
+if not current or self~=current.Remote then return end
+local result,amount,generator,point,id,owner=...
+if id~=current.Id or owner~=current.Character or generator~=current.Generator or point~=current.Point then return end
+local args=table.pack(...)
+current.NativeResult,current.NativeAmount=result,amount
+if current.ForcePerfect then args[1],args[2]='success',1;result,amount='success',1 end
+current.Result,current.Amount=result,amount
+current.LineRotation=current.Line.Rotation;current.GoalRotation=current.Goal.Rotation
+return args
+end
+local function installObserver()
+local wrap=type(newcclosure)=='function'and newcclosure or function(fn)return fn end
+if not observer.Installed and type(hookmetamethod)=='function'and type(getnamecallmethod)=='function'then
+local nextCall
+local ok,original=pcall(hookmetamethod,game,'__namecall',wrap(function(self,...)
+if getnamecallmethod()=='FireServer'then
+local args=capture(self,...)
+if args then return nextCall(self,table.unpack(args,1,args.n))end
+end
+return nextCall(self,...)
+end))
+if ok and type(original)=='function'then nextCall=original;observer.Installed=true end
+end
+end
+local function connect(signal,fn)local c=signal:Connect(fn);connections[#connections+1]=c;return c end
+local function readUpvalues(fn)
+local getter=type(getupvalues)=='function'and getupvalues or debug and debug.getupvalues
+if type(getter)=='function'then local ok,value=pcall(getter,fn);if ok and type(value)=='table'then return value end end
+local get=debug and debug.getupvalue
+if type(get)~='function'then return end
+local values={}
+for i=1,64 do
+local args=table.pack(pcall(get,fn,i))
+if args[1]then if args.n>=3 and type(args[2])=='string'then values[i]=args[3]else values[i]=args[2]end end
+end
+return values
+end
+local function readPerfectRange(fn)
+perfectMinimum,perfectMaximum=102,116;rangeSource='saved client source'
+local getter=type(getconstants)=='function'and getconstants or debug and debug.getconstants
+if type(getter)~='function'then return end
+local ok,constants=pcall(getter,fn)
+if not ok or type(constants)~='table'then return end
+local numbers,seen={},{}
+for _,value in pairs(constants)do
+if type(value)=='number'and value==value and math.abs(value)<=360 and math.abs(value)>=20 and not seen[value]then seen[value]=true;numbers[#numbers+1]=value end
+end
+local ordered,unique={},{}
+for _,value in ipairs(constants)do
+if type(value)=='number'and value==value and math.abs(value)<=360 and math.abs(value)>=20 and not unique[value]then unique[value]=true;ordered[#ordered+1]=value end
+end
+if #ordered==3 then
+local high,neutral,low=ordered[1],ordered[2],ordered[3]
+if low<high and high<neutral and high-low>=2 and high-low<=30 then perfectMinimum,perfectMaximum=low,high;rangeSource='live handler constants';return end
+if high<neutral and neutral<low and neutral-high>=2 and neutral-high<=30 then perfectMinimum,perfectMaximum=high,neutral;rangeSource='live handler constants';return end
+end
+table.sort(numbers)
+local candidates={}
+for i=1,#numbers-1 do
+local low,high=numbers[i],numbers[i+1]
+if high-low>=2 and high-low<=30 then candidates[#candidates+1]={low,high}end
+end
+if #candidates==1 then perfectMinimum,perfectMaximum=candidates[1][1],candidates[1][2];rangeSource='live handler constants'
+elseif seen[102]and seen[116]then perfectMinimum,perfectMaximum=102,116;rangeSource='live handler constants'end
+end
+local function setHandler(fn)
+if handler~=fn then handler=fn;readPerfectRange(fn);if queueAttempt then queueAttempt()end end
+end
+local function matches(values,structural)
+return values and values[4]==check and values[5]==line and values[6]==goal and values[7]==remote and values[11]==character and(structural or not normalContext or normalContext.Id==values[10]and normalContext.Generator==values[8]and normalContext.Point==values[9])
+end
+local function inspect(fn)
+if type(fn)~='function'then return end
+if type(getfenv)=='function'then local ok,scope=pcall(getfenv,fn);if ok and type(scope)=='table'and scope.script and scope.script~=sourceScript then return end end
+local values=readUpvalues(fn);if not values then return end
+if matches(values,true)then setHandler(fn)end
+if values[4]==line and values[5]==goal and type(values[3])=='boolean'then
+for _,child in pairs(values)do
+if type(child)=='function'and matches(readUpvalues(child),true)then setHandler(child);inputHandler=fn;return end
+end
+end
+end
+local function discover()
+if scanning or handler and inputHandler or os.clock()<nextScan or not check or not character then return end
+scanning=true;nextScan=os.clock()+(check and check.Visible and .05 or .4)
+local token,current,frame=epoch,character,check
+local function currentRun()return enabled and epoch==token and character==current and check==frame end
+local ok=pcall(function()
+if type(getconnections)=='function'then
+local success,list=pcall(getconnections,UIS.InputBegan)
+if success and type(list)=='table'then for _,connection in ipairs(list)do
+if not currentRun()then return end
+local available,fn=pcall(function()return connection.Function end)
+local success,on=pcall(function()return connection.Enabled end)
+if available and(not success or on~=false)then inspect(fn)end
+if handler and inputHandler then return end
+end end
+end
+if type(getgc)=='function'and os.clock()>=nextGC then
+nextGC=os.clock()+.75
+local success,list=pcall(getgc,true)
+if success and type(list)=='table'then for i,value in ipairs(list)do
+if not currentRun()then return end
+if type(value)=='function'then
+local scoped=true
+if type(getfenv)=='function'then
+local good,scope=pcall(getfenv,value)
+if good and type(scope)=='table'and scope.script and scope.script~=sourceScript then scoped=false end
+end
+if scoped then inspect(value)end
+end
+if handler and inputHandler then break end
+if i%300==0 then task.wait()end
+end end
+end
+end)
+scanning=false
+if not ok and enabled then status='Waiting for the skill-check handler'end
+end
+local function refresh()
+local current=player.Character
+local currentScript=current and current:FindFirstChild('Skillcheck-gen')
+if current and not currentScript then
+for _,child in ipairs(current:GetChildren())do if child:IsA('LocalScript')and child.Name:lower():find('skillcheck',1,true)and child.Name:lower():find('gen',1,true)then currentScript=child;break end end
+end
+local pg=player:FindFirstChild('PlayerGui');local screen=pg and pg:FindFirstChild('SkillCheckPromptGui')
+if pg then
+for _,candidate in ipairs(pg:GetChildren())do
+if candidate:IsA('ScreenGui')and candidate.Name:find('SkillCheckPromptGui',1,true)==1 and candidate.Enabled then
+local frame=candidate:FindFirstChild('Check')
+if frame and frame.Visible and frame:FindFirstChild('Line')and frame:FindFirstChild('Goal')then screen=candidate;break end
+end
+end
+end
+local frame=screen and screen:FindFirstChild('Check')
+local newLine=frame and frame:FindFirstChild('Line');local newGoal=frame and frame:FindFirstChild('Goal')
+local remotes=storage:FindFirstChild('Remotes');local generator=remotes and remotes:FindFirstChild('Generator')
+local event=generator and generator:FindFirstChild('SkillCheckResultEvent')
+local incoming=generator and generator:FindFirstChild('SkillCheckEvent')
+if current~=character or currentScript~=sourceScript or frame~=check or event~=remote or incoming~=startEvent or newLine~=line or newGoal~=goal then
+for _,connection in ipairs(connections)do connection:Disconnect()end;table.clear(connections)
+character,sourceScript,checkGui,check,remote,startEvent=current,currentScript,screen,frame,event,incoming
+normalContext=nil;preparation=nil;visibleAt=nil;wakeVersion+=1
+line,goal=newLine,newGoal
+handler,inputHandler=nil,nil;nextScan=0;nextGC=0;table.clear(completed)
+return true
+end
+end
+local function attempt()
+if not enabled or not character or player.Character~=character or not check or not check.Parent
+or not checkGui or not checkGui.Enabled or not check.Visible or not line or not goal or not remote then return end
+local source=sourceScript
+if not source then status='Waiting for Skillcheck-gen';return end
+if source.Enabled==false then status='Skillcheck-gen is disabled';return end
+if not visibleAt then startVisible();return end
+if not handler then status='Locating skill-check handler';nextScan=0;return end
+if inputHandler then
+local input=readUpvalues(inputHandler)
+if not input or input[4]~=line or input[5]~=goal then inputHandler=nil;nextScan=0
+elseif input[3]==true then status='Waiting for a generator check';return end
+end
+local values=readUpvalues(handler)
+if not matches(values)then handler,inputHandler=nil,nil;nextScan=0;return end
+local id=values[10]
+if not inputHandler and not(normalContext and normalContext.Id==id and normalContext.Character==character and normalContext.Generator==values[8]and normalContext.Point==values[9])then status='Waiting for check context';return end
+if type(id)~='string'or id==''or completed[id]then return end
+local generator,point=values[8],values[9]
+if typeof(generator)~='Instance'or typeof(point)~='Instance'or not generator.Parent or not point:IsDescendantOf(generator)then return end
+local tween=values[3]
+local rotation=goal.Rotation
+if type(rotation)~='number'or rotation~=rotation then return end
+if not preparation or preparation.Id~=id then
+preparation={Id=id,ReadyFrame=frameSerial,ShownAt=visibleAt,ReadyAt=visibleAt+triggerDelay}
+status='Preparing skill check'
+end
+if os.clock()<preparation.ReadyAt then return end
+if tween then
+local stopped=pcall(function()tween:Cancel()end)
+if not stopped then status='Waiting for the check animation';return end
+end
+local current=readUpvalues(handler)
+if not matches(current)or current[10]~=id then return end
+local rotation=goal.Rotation
+if type(rotation)~='number'or rotation~=rotation then return end
+local minimum,maximum=rotation+perfectMinimum,rotation+perfectMaximum
+local target=minimum+(maximum-minimum)*.5
+local old=line.Rotation
+line.Rotation=target
+local actual=line.Rotation
+if actual<minimum or actual>maximum then status='Perfect position unavailable';return end
+local observation={Remote=remote,Id=id,Character=character,Generator=generator,Point=point,Line=line,Goal=goal}
+observer.Active=observation
+observation.ForcePerfect=false
+local ok,failure=pcall(handler,'success')
+if observer.Active==observation then observer.Active=nil end
+local after=readUpvalues(handler)
+diagnostics={Id=id,Result=observation.Result,Amount=observation.Amount,NativeResult=observation.NativeResult,NativeAmount=observation.NativeAmount,ServerConfirmed=false,Target=target,Line=observation.LineRotation or line.Rotation,Goal=observation.GoalRotation or rotation,Minimum=perfectMinimum,Maximum=perfectMaximum,RangeSource=rangeSource,Instant=true,ReadyFrame=preparation.ReadyFrame,TriggerDelay=triggerDelay,ShownAt=preparation.ShownAt,Elapsed=os.clock()-preparation.ShownAt,ResultOverride=observation.ForcePerfect,Error=not ok and tostring(failure)or nil}
+if after and after[2]==true then
+completed[id]=true
+local perfect=observation.Result=='success'and observation.Amount==1
+if perfect then count+=1;status='Sent success: '..count
+elseif observation.Result=='neutral'then status='Neutral - checking range'
+elseif observation.Result=='fail'then status='Missed - checking range'
+else status='Result not confirmed'end
+elseif not ok then
+if line.Rotation==target then line.Rotation=old end
+status='Handler not ready'
+end
+end
+queueAttempt=function()
+if queued or not enabled then return end
+queued=true;local token=epoch
+task.defer(function()
+queued=false
+if enabled and epoch==token then
+local ok,message=pcall(attempt)
+if not ok then diagnostics.Error=tostring(message);status='Check error: '..tostring(message)end
+end
+end)
+end
+startVisible=function()
+if not enabled or not check or not check.Visible then return end
+visibleAt=os.clock();preparation=nil;wakeVersion+=1
+local version,token,frame=wakeVersion,epoch,check
+task.delay(triggerDelay,function()
+if not enabled or epoch~=token or wakeVersion~=version or check~=frame or not frame.Parent or not frame.Visible then return end
+local ok,message=pcall(attempt)
+if not ok then diagnostics.Error=tostring(message);status='Check error: '..tostring(message)end
+end)
+end
+local function bind()
+local remotes=storage:FindFirstChild('Remotes');local perks=remotes and remotes:FindFirstChild('KillerPerks');local scourge=perks and perks:FindFirstChild('kingscourge');local start=scourge and scourge:FindFirstChild('KingScourgeStart')
+if start then connect(start.OnClientEvent,function(_,_,_,_,owner)if owner==character then normalContext=nil;visibleAt=nil;preparation=nil;wakeVersion+=1 end end)end
+if startEvent then connect(startEvent.OnClientEvent,function(generator,point,id,owner,requestId)
+if owner~=player.Character or owner~=character or type(id)~='string'then return end
+local repair=owner:FindFirstChild('CheckInterractable')
+if not repair or repair:GetAttribute('isRepairing')~=true or requestId and repair:GetAttribute('RepairRequestId')~=requestId then return end
+normalContext={Id=id,Character=owner,Generator=generator,Point=point}
+preparation=nil
+completed[id]=nil;nextScan=0
+if not scanning and(not handler or not inputHandler)then task.spawn(discover)end
+queueAttempt()
+end)end
+if check then
+connect(check:GetPropertyChangedSignal('Visible'),function()
+preparation=nil;visibleAt=nil;wakeVersion+=1
+if not check.Visible then table.clear(completed);return end
+startVisible()
+nextScan=0
+if not scanning and(not handler or not inputHandler)then task.spawn(discover)end
+queueAttempt()
+end)
+if goal then connect(goal:GetPropertyChangedSignal('Rotation'),function()if check.Visible then queueAttempt()end end)end
+if check.Visible then startVisible()end
+end
+end
+local heartbeat,render
+local function Enable()
+if enabled then return true end
+if type(getupvalues)~='function'and not(debug and(type(debug.getupvalues)=='function'or type(debug.getupvalue)=='function'))then return false end
+if type(getconnections)~='function'and type(getgc)~='function'then return false end
+enabled=true;epoch+=1;installObserver();status='Waiting for a skill check';refresh();bind()
+heartbeat=RunService.Heartbeat:Connect(function()
+if refresh()then bind()end
+if not scanning and(not handler or not inputHandler)and check and os.clock()>=nextScan then task.spawn(discover)end
+end)
+render=RunService.PreSimulation:Connect(function()frameSerial+=1;queueAttempt()end)
+task.spawn(discover);queueAttempt();return true
+end
+local function Disable()
+enabled=false;epoch+=1;queued=false;status='OFF';observer.Active=nil;preparation=nil;visibleAt=nil;wakeVersion+=1
+if heartbeat then heartbeat:Disconnect();heartbeat=nil end
+if render then render:Disconnect();render=nil end
+for _,connection in ipairs(connections)do connection:Disconnect()end;table.clear(connections)
+character,sourceScript,checkGui,check,line,goal,remote,startEvent,handler,inputHandler,normalContext=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
+nextScan,nextGC=0,0;table.clear(completed)
+end
+return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,GetStatus=function()return status end,GetDiagnostics=function()return table.clone(diagnostics)end}
 end)()
+
+    return InstantSkill
+end
+
+local SkillChecks = (function()
+    local CONFIG = {PerfectMin = 104, PerfectMax = 114, Circle = 360, KeyHold = 0.01}
+    local player = Liquidation.Player
+    local input = Liquidation.Services.UserInputService
+    local virtual = Liquidation.Services.VirtualInputManager
+    local instant = createInstantSkillCore()
+    local mode, heartbeat, teamChanged, characterAdded, held
+    local prompts = {}
+    local perfectAPI, instantAPI = {}, {}
+
+    local function release()
+        local active = held
+        held = nil
+        if active then
+            pcall(function()
+                if active.Mouse then
+                    virtual:SendMouseButtonEvent(active.X, active.Y, active.Mouse, false, game, 0)
+                else
+                    virtual:SendKeyEvent(false, active.Key, false, game)
+                end
+            end)
+        end
+    end
+
+    local function press()
+        if held or input:GetFocusedTextBox() then return false end
+        local raw = player:GetAttribute("kb_skillcheck")
+        if type(raw) ~= "string" or raw == "" then raw = "Space" end
+        local active = {}
+        if raw == "MouseButton1" or raw == "MouseButton2" or raw == "MouseButton3" then
+            local position = input:GetMouseLocation()
+            active.Mouse = raw == "MouseButton1" and 0 or raw == "MouseButton2" and 1 or 2
+            active.X, active.Y = position.X, position.Y
+        else
+            local ok, key = pcall(function() return Enum.KeyCode[raw] end)
+            if not ok or not key or key == Enum.KeyCode.Unknown then return false end
+            active.Key = key
+        end
+        held = active
+        local ok = pcall(function()
+            if active.Mouse then
+                virtual:SendMouseButtonEvent(active.X, active.Y, active.Mouse, true, game, 0)
+            else
+                virtual:SendKeyEvent(true, active.Key, false, game)
+            end
+        end)
+        if not ok then release(); return false end
+        task.delay(CONFIG.KeyHold, function() if held == active then release() end end)
+        return true
+    end
+
+    local function tickPerfect()
+        if mode ~= "perfect" or not isSurvivorTeam() then return end
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local gui = player:FindFirstChild("PlayerGui")
+        if not gui or not humanoid or humanoid.Health <= 0 then return end
+        local seen = {}
+        for _, screen in ipairs(gui:GetChildren()) do
+            if screen:IsA("ScreenGui") and screen.Name:find("SkillCheckPromptGui", 1, true) == 1 then
+                local check = screen:FindFirstChild("Check")
+                local line = check and check:FindFirstChild("Line")
+                local goal = check and check:FindFirstChild("Goal")
+                if check and line and goal and screen.Enabled and check.Visible then
+                    seen[check] = true
+                    local state = prompts[check]
+                    if not state or state.Goal ~= goal or state.Line ~= line or state.Rotation ~= goal.Rotation then
+                        state = {Goal = goal, Line = line, Rotation = goal.Rotation, Fired = false}
+                        prompts[check] = state
+                    end
+                    local delta = (line.Rotation - goal.Rotation) % CONFIG.Circle
+                    if not state.Fired and delta >= CONFIG.PerfectMin and delta <= CONFIG.PerfectMax then
+                        if press() then
+                            -- Клоны окна получают тот же ввод: повторно в этом кадре не нажимаем.
+                            for _, active in pairs(prompts) do active.Fired = true end
+                            return
+                        end
+                    end
+                end
+            end
+        end
+        for check in pairs(prompts) do if not seen[check] then prompts[check] = nil end end
+    end
+
+    local function notify()
+        if perfectAPI.OnChanged then pcall(perfectAPI.OnChanged, mode == "perfect") end
+        if instantAPI.OnChanged then pcall(instantAPI.OnChanged, mode == "instant") end
+    end
+
+    local function updateTeam()
+        if not isSurvivorTeam() then
+            instant.Disable()
+            release()
+            table.clear(prompts)
+        elseif mode == "instant" then
+            instant.Enable()
+        end
+    end
+
+    local function setMode(nextMode)
+        if mode == nextMode then return true end
+        if heartbeat then heartbeat:Disconnect(); heartbeat = nil end
+        if teamChanged then teamChanged:Disconnect(); teamChanged = nil end
+        if characterAdded then characterAdded:Disconnect(); characterAdded = nil end
+        instant.Disable()
+        release()
+        table.clear(prompts)
+        mode = nextMode
+        Liquidation.States.autoSkillEnabled = mode == "perfect"
+        Liquidation.States.instantSkillEnabled = mode == "instant"
+        if mode == "instant" and isSurvivorTeam() then
+            local ok, enabled = pcall(instant.Enable)
+            if not ok or enabled ~= true then
+                instant.Disable()
+                mode = nil
+                Liquidation.States.instantSkillEnabled = false
+                notify()
+                return false
+            end
+        end
+        if mode then
+            teamChanged = player:GetPropertyChangedSignal("Team"):Connect(updateTeam)
+            characterAdded = player.CharacterAdded:Connect(function()
+                release()
+                table.clear(prompts)
+            end)
+            if mode == "perfect" then
+                heartbeat = Liquidation.Services.RunService.Heartbeat:Connect(tickPerfect)
+            end
+        end
+        notify()
+        return true
+    end
+
+    function perfectAPI.Enable() return setMode("perfect") end
+    function perfectAPI.Disable() if mode == "perfect" then setMode(nil) end end
+    function perfectAPI.IsEnabled() return mode == "perfect" end
+    function instantAPI.Enable() return setMode("instant") end
+    function instantAPI.Disable() if mode == "instant" then setMode(nil) end end
+    function instantAPI.IsEnabled() return mode == "instant" end
+    function instantAPI.GetStatus()
+        if mode ~= "instant" then return "OFF" end
+        if not isSurvivorTeam() then return "Waiting for Survivor team" end
+        return instant.GetStatus()
+    end
+    instantAPI.GetDiagnostics = instant.GetDiagnostics
+    return {Perfect = perfectAPI, Instant = instantAPI, Cleanup = function() setMode(nil) end}
+end)()
+local AutoPerfectSkill = SkillChecks.Perfect
+local InstantSkillCheck = SkillChecks.Instant
+
 
 -- GAMEMODE (HEAL) --
 
@@ -2877,6 +3492,23 @@ local FastVaultToggle = Tabs.Main:AddToggle("FastVault", {
         end)
     end)
 
+    Tabs.Main:AddToggle("SelfRecovery", {
+        Title = "Self Recovery (Experimental)",
+        Description = "Uses native recovery while downed and stationary",
+        Default = false,
+        Callback = function(value)
+            if value then
+                if not SelfRecovery.Enable() and Options.SelfRecovery then Options.SelfRecovery:SetValue(false) end
+            else SelfRecovery.Disable() end
+        end
+    })
+    local RecoveryStatus = Tabs.Main:AddParagraph({Title = "Recovery", Content = SelfRecovery.GetStatus()})
+    SelfRecovery.OnStatusChanged = function(value) RecoveryStatus:SetDesc(value) end
+    SelfRecovery.OnChanged = function(value)
+        local option = Options.SelfRecovery
+        if option and option.Value ~= value then option:SetValue(value) end
+    end
+
     local GateToolToggle = Tabs.Main:AddToggle("GateTool", {
         Title = "Fast use [Gate Tool]", 
         Description = "Quick usage of the Gate Tool", 
@@ -2918,13 +3550,35 @@ local FastVaultToggle = Tabs.Main:AddToggle("FastVault", {
         Default = false
     })
 
+    local InstantSkillToggle = Tabs.Main:AddToggle("InstantSkillCheck", {
+        Title = "Instant Skill Check",
+        Description = "Instant perfect checks for generators",
+        Default = false
+    })
+
+    local function syncSkillToggles()
+        local options = Liquidation.Options
+        if not options then return end
+        local perfect, instant = options.AutoPerfectSkill, options.InstantSkillCheck
+        if perfect and perfect.Value ~= AutoPerfectSkill.IsEnabled() then
+            perfect:SetValue(AutoPerfectSkill.IsEnabled())
+        end
+        if instant and instant.Value ~= InstantSkillCheck.IsEnabled() then
+            instant:SetValue(InstantSkillCheck.IsEnabled())
+        end
+    end
+    AutoPerfectSkill.OnChanged = syncSkillToggles
+    InstantSkillCheck.OnChanged = syncSkillToggles
     AutoSkillToggle:OnChanged(function(v)
         Liquidation.SafeCallback(function()
-            if v then 
-                AutoPerfectSkill.Enable()
-            else 
-                AutoPerfectSkill.Disable()
-            end
+            if v then AutoPerfectSkill.Enable() else AutoPerfectSkill.Disable() end
+            syncSkillToggles()
+        end)
+    end)
+    InstantSkillToggle:OnChanged(function(v)
+        Liquidation.SafeCallback(function()
+            if v then InstantSkillCheck.Enable() else InstantSkillCheck.Disable() end
+            syncSkillToggles()
         end)
     end)
 
@@ -3076,12 +3730,13 @@ function Survivor.Cleanup()
     FakeParry.Disable()
     NoFall.Disable()  
     Gamemode.Disable()
+    SelfRecovery.Disable()
     ResetAllHealing()
     GateTool.Disable()
     FastVault.Disable()
     TwistSilentAim.Disable()
     NoHitbox.Disable()
-    AutoPerfectSkill.Disable()
+    SkillChecks.Cleanup()
     SpeedVault.Disable()
     SpeedHackAttr.Disable()
     VaultDistance.Disable()
@@ -3106,11 +3761,13 @@ Survivor.AutoParry = AutoParry;
 Survivor.FakeParry = FakeParry;
 Survivor.NoFall = NoFall;
 Survivor.Gamemode = Gamemode;
+Survivor.SelfRecovery = SelfRecovery;
 Survivor.GateTool = GateTool;
 Survivor.FastVault = FastVault;
 Survivor.TwistSilentAim = TwistSilentAim;
 Survivor.NoHitbox = NoHitbox;
 Survivor.AutoPerfectSkill = AutoPerfectSkill;
+Survivor.InstantSkillCheck = InstantSkillCheck;
 Survivor.SpeedVault = SpeedVault;
 Survivor.SpeedHackAttr = SpeedHackAttr;
 Survivor.VaultDistance = VaultDistance;
