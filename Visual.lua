@@ -1799,39 +1799,60 @@ Visual.PerkESP=(function()
         local killers=rs:FindFirstChild('Killers')
         if killers then for _,killer in ipairs(killers:GetChildren())do catalogFolder(killer:FindFirstChild('Perks'))end end
     end
-    local function readPerks(owner,record)
-        -- Same replicated roster and schema consumed by ResultsView.readRoster.
-        local roster=rs:FindFirstChild('MatchResults')
-        if not roster or roster:GetAttribute('Ready')~=true then
-            record.Roster=nil;record.Entry=nil;record.RawPerks=nil;record.RoundId=nil
+    local function decode(value)
+        if type(value)~='string'then return value end
+        if value:sub(1,1)=='['or value:sub(1,1)=='{'then
+            local ok,result=pcall(http.JSONDecode,http,value)
+            if ok and type(result)=='table'then return result end
             return nil
         end
-        local entry=roster:FindFirstChild(tostring(owner.UserId))
-        if not entry or entry:GetAttribute('UserId')~=owner.UserId then
-            record.Entry=nil;record.RawPerks=nil
-            return nil
-        end
-        local raw=entry:GetAttribute('Perks')
-        local round=roster:GetAttribute('RoundId')
-        if record.Roster==roster and record.Entry==entry and record.RoundId==round and record.RawPerks==raw then
-            return record.Perks
-        end
-        record.Roster=roster;record.Entry=entry;record.RoundId=round;record.RawPerks=raw
+        return value
+    end
+    local function readPerks(owner,character)
         local list,found={},{}
-        if type(raw)~='string' then return list end
-        local ok,values=pcall(http.JSONDecode,http,raw)
-        if not ok or type(values)~='table' then return list end
-        for i=1,3 do
-            local value=values[i]
-            if type(value)=='table' and type(value.name)=='string' then
-                local name=value.name
-                local images=catalog[name]
-                local level=tonumber(value.level)
-                if images and not found[name] and level and level==level and level>=1 and level<=3 then
-                    level=math.floor(level)
-                    local image=images[level]
-                    if image and image~='' then
-                        found[name]=true;list[#list+1]={Name=name,Level=level,Image=image}
+        local function add(value,level)
+            value=decode(value)
+            local name=type(value)=='table'and (value.name or value.Name or value.perk or value.PerkName)or value
+            if type(name)~='string'or not catalog[name]or found[name]or #list>=3 then return end
+            if type(value)=='table'then level=value.level or value.Level or level end
+            level=tonumber(level)
+            local icon=catalog[name][level and math.clamp(math.floor(level),1,3)or 1]or catalog[name][1]or ''
+            found[name]=true;list[#list+1]={Name=name,Level=level,Image=icon}
+        end
+        local function read(value)
+            value=decode(value)
+            if type(value)=='table'then
+                if next(value)==nil then return true end
+                if value[1]==nil and value.perk1==nil and value.Perk1==nil then return false end
+                for i=1,3 do add(value[i]or value['perk'..i]or value['Perk'..i])end
+                return true
+            elseif type(value)=='string'and catalog[value]then add(value);return true end
+            return false
+        end
+        local role=owner.Team and owner.Team.Name:lower()or ''
+        local killer=role:find('killer',1,true)or character and character:HasTag('Killer')
+        local keys=killer and {'EquippedKillerPerks','EquippedPerks','KillerPerks','Perks'}or {'EquippedSurvivorPerks','EquippedPerks','SurvivorPerks','Perks'}
+        for _,source in ipairs({character,owner})do
+            if source then
+                for _,key in ipairs(keys)do if read(source:GetAttribute(key))then return list end end
+                local hasSlots=false
+                for i=1,3 do
+                    local first,second=source:GetAttribute('Perk'..i),source:GetAttribute('EquippedPerk'..i)
+                    hasSlots=hasSlots or first~=nil or second~=nil
+                    add(first,source:GetAttribute('Perk'..i..'Level'))
+                    add(second,source:GetAttribute('EquippedPerk'..i..'Level'))
+                end
+                if hasSlots then return list end
+                for _,key in ipairs({'EquippedPerks','PerkSlots'})do
+                    local folder=source:FindFirstChild(key)
+                    if folder then for i=1,3 do
+                        local slot=folder:FindFirstChild('Perk'..i)or folder:FindFirstChild('perk'..i)or folder:FindFirstChild(tostring(i))
+                        if slot then
+                            local value=slot:IsA('StringValue')and slot.Value or slot:GetAttribute('PerkName')or slot:GetAttribute('Name')
+                            add(value,slot:GetAttribute('Level'))
+                        end
+                    end
+                    return list
                     end
                 end
             end
@@ -1855,7 +1876,10 @@ Visual.PerkESP=(function()
         local role=owner.Team and owner.Team.Name:lower()or ''
         local isRole=role:find('killer',1,true)or role:find('survivor',1,true)or character and (character:HasTag('Killer')or character:HasTag('Survivor'))
         if not character or not root or not humanoid or humanoid.Health<=0 or not isRole then hide(record);return end
-        record.Perks=readPerks(owner,record)
+        local now=os.clock()
+        if record.Dirty or now>=(record.ReadAt or 0)then
+            record.Perks=readPerks(owner,character);record.ReadAt=now+1;record.Dirty=false
+        end
         local perks=record.Perks
         if not perks or #perks==0 then hide(record);return end
         if not record.Gui then
@@ -1903,7 +1927,7 @@ Visual.PerkESP=(function()
         records[owner]=record
         local function dirty()record.Dirty=true end
         local function characterAdded(character)
-            disconnect(record.CharacterConnections);hide(record);record.Perks=nil;record.RawPerks=nil;record.Signature=nil;dirty()
+            disconnect(record.CharacterConnections);hide(record);record.Perks=nil;record.Signature=nil;dirty()
             record.CharacterConnections[#record.CharacterConnections+1]=character.AttributeChanged:Connect(dirty)
             record.CharacterConnections[#record.CharacterConnections+1]=character.ChildAdded:Connect(dirty)
             record.CharacterConnections[#record.CharacterConnections+1]=character.ChildRemoved:Connect(dirty)

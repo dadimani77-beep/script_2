@@ -1611,7 +1611,7 @@ VisualModule.RefreshOutlines()
 
 do
     local perks=ESPTab:CreateGroup({Name='Perks',Column='Left'})
-    local enabled=perks:CreateToggle({Name='Perks ESP',Default=false,Description='Shows equipped perks below other players when match roster data is ready.',Callback=function(value)VisualModule.PerkESP.SetEnabled(value)end})
+    local enabled=perks:CreateToggle({Name='Perks ESP',Default=false,Description='Shows equipped perk icons below other players when their loadout is available.',Callback=function(value)VisualModule.PerkESP.SetEnabled(value)end})
     perks:CreateSubToggle(enabled,{Name='Show Perk Names',Default=false,Callback=function(value)VisualModule.PerkESP.SetShowNames(value)end})
 end
 
