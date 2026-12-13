@@ -2522,7 +2522,7 @@ local ParryCircleVisual = (function()
         folder = Instance.new('Folder')
         folder.Name = 'LiquidationParryRange'
         folder.Parent = world
-        for i = 1, COUNT * 2 do
+        for i = 1, COUNT do
             local line = Instance.new('Part')
             line.Name = 'RangeLine'
             line.Anchored, line.CanCollide, line.CanTouch, line.CanQuery, line.CastShadow = true, false, false, false, false
@@ -2572,26 +2572,9 @@ local ParryCircleVisual = (function()
         lastPosition, lastRadius, lastSurfaceAt = position, radius, now + .2
         local floor = world:Raycast(position + Vector3.new(0, 1, 0), Vector3.new(0, -24, 0), cast)
         if not floor then hideCircle(); return end
-        for i, direction in ipairs(directions) do
-            local target = position + direction * radius
-            local hit = world:Raycast(Vector3.new(target.X, position.Y + 6, target.Z), Vector3.new(0, -30, 0), cast)
-            local wall = world:Raycast(position, Vector3.new(target.X, position.Y, target.Z) - position, cast)
-            if wall and (not hit or hit.Position.Y < wall.Position.Y - .1) then hit = wall end
-            points[i] = hit and hit.Position + hit.Normal * OFFSET or nil
-        end
-        for i = 1, COUNT do
-            local a, b = points[i], points[i % COUNT + 1]
-            local first, second = i * 2 - 1, i * 2
-            if a and b then
-                local horizontal = Vector3.new(b.X - a.X, 0, b.Z - a.Z).Magnitude
-                if math.abs(a.Y - b.Y) > math.max(.4, horizontal * .8) then
-                    local low, high = a.Y < b.Y and a or b, a.Y < b.Y and b or a
-                    local bend = Vector3.new(low.X, high.Y, low.Z)
-                    line(first, low, bend)
-                    line(second, bend, high)
-                else line(first, a, b);line(second) end
-            else line(first);line(second) end
-        end
+        local center=Vector3.new(position.X,floor.Position.Y+OFFSET,position.Z)
+        for i,direction in ipairs(directions)do points[i]=center+direction*radius end
+        for i=1,COUNT do line(i,points[i],points[i%COUNT+1])end
     end
     local function startLoop()
         if connection then connection:Disconnect(); connection = nil end
