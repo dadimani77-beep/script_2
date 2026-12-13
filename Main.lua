@@ -437,28 +437,6 @@ local CombatGroup = SurvivorTab:CreateGroup({
     Column = `Left`,
 });
 
-CombatGroup:CreateSeparator({Text = `Auto Parry`});
-
-CombatGroup:CreateToggle({
-    Name = `Auto Parry`,
-    Description = "Parries detected nearby killer windups and swings.",
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.AutoParry.Enable() else SurvivorModule.AutoParry.Disable() end;
-    end,
-});
-
-CombatGroup:CreateSlider({
-    Name = `Parry Range`,
-    Min = 0,
-    Max = 20,
-    Default = 10,
-    Suffix = ` st`,
-    Callback = function(Value)
-        SurvivorModule.AutoParry.SetRange(Value);
-    end,
-});
-
 CombatGroup:CreateToggle({
     Name = `Visual Parry Range`,
     Default = false,
@@ -1631,10 +1609,17 @@ OutlineGroup:CreateSlider({Name='Outline Saturation',Min=0,Max=100,Default=0,Rou
 OutlineGroup:CreateSlider({Name='Outline Opacity',Min=0,Max=100,Default=53,Rounding=0,Suffix='%',Callback=function(value)VisualModule.ESP.outline.Opacity=value/100;VisualModule.RefreshOutlines()end})
 VisualModule.RefreshOutlines()
 
+do
+    local perks=ESPTab:CreateGroup({Name='Perks',Column='Left'})
+    local enabled=perks:CreateToggle({Name='Perks ESP',Default=false,Description='Shows equipped perks below other players when match roster data is ready.',Callback=function(value)VisualModule.PerkESP.SetEnabled(value)end})
+    perks:CreateSubToggle(enabled,{Name='Show Perk Names',Default=false,Callback=function(value)VisualModule.PerkESP.SetShowNames(value)end})
+end
+
 Window:CreateESPPreview(ESPTab,{GetSettings=function()return VisualModule.AdvancedESP.settings end,Colors=VisualModule.AdvancedESP.colorMap,GetSkeleton=VisualModule.GetSkeletonSegments})
 
 SurvivorModule.Advanced.CreateUI(Window)
 SurvivorModule.ModuleRage.CreateUI(Window)
+ExpansionModule.BindAutoParry(SurvivorModule.AutoParry)
 ExpansionModule.CreateUI(Window)
 ExpansionModule.NativeCommits.CreateUI(Window)
 

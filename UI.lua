@@ -5,7 +5,7 @@ local UIEnvironment = setmetatable({}, {__index = getfenv()})
 local NativeUI = (function()
 local runtimeEnv=getgenv and getgenv()or _G
 if runtimeEnv.LiquidationN4UI then pcall(runtimeEnv.LiquidationN4UI.Destroy)end
-local GUI_VERSION = 'v0.5'
+local GUI_VERSION = 'v0.8'
 local SHOW_LOGO_ON_PC = false
 
 return {Exports={"userInputService","TweenService","Players","RunService","ReplicatedStorage","Workspace","StarterGui","GuiService","LocalPlayer","PlayerGui","GetGuiParent","GuiParent","IsMobileDevice","IS_MOBILE","SHOW_RESTORE_BUTTON","NexusUI","ScriptUnloaded","ScriptConnections","UnloadCallbacks","GuiConnections","TrackGuiConnection","TrackScriptConnection","RegisterUnloadCallback","PRIME_TIER","IS_PREMIUM_USER","Clamp","MAIN_WINDOW_TRANSPARENCY","GUI_BUTTON_TRANSPARENCY","GUI_PANEL_TRANSPARENCY","GUI_OVERLAY_TRANSPARENCY","GUI_DISABLED_TRANSPARENCY","ACCENT","COLOR_WINDOW","COLOR_TOPBAR","COLOR_GROUP","COLOR_CONTROL","COLOR_BORDER","COLOR_TEXT","COLOR_TEXT_DIM","COLOR_ON_ACCENT","ApplyButtonStyle","CreateClickButton","ConnectClick","windowSize","Window","Tabs","currentCloseKey","waitingForKey","SettingsSection","keybindRow","keybindRowCorner","keybindTitle","keybindHint","keybindBadge","keybindBadgeCorner","keybindBadgeStroke","keybindBadgeLabel","UpdateKeybindBadge","SetGUIKey","BeginKeyBinding"},Init=function()
@@ -1831,6 +1831,7 @@ local function idFor(tab, group, name)
     if name=='Generator Colors by Progress'then return 'N4_ESP_GeneratorColorsByProgress'end
     if group=='ESP Outlines'then return ('N4_ESP_Outlines_'..tostring(name)):gsub('[^%w_]','_')end
     if group=='Item Skinchanger'then return ('N4_Visual_ItemSkinchanger_'..tostring(name)):gsub('[^%w_]','_')end
+    if group=='Perks'then return ('N4_ESP_Perks_'..tostring(name)):gsub('[^%w_]','_')end
     if group=='Generator Commit'or group=='Twist Outcome'then return ('N4_NativeCommits_'..tostring(name)):gsub('[^%w_]','_')end
     if tab=='ESP'then tab='Visual'end
     serial += 1
@@ -2063,6 +2064,36 @@ local function groupAdapter(native, tabName, data)
         if typeof(config.Color) == "Color3" and type(config.ColorCallback) == "function" then
             option.Colorpicker = Library:CreateColorPicker(frame, config, native, id)
         end
+        if type(config.Icon)=='string'and config.Icon~=''then
+            for _,title in ipairs(frame:GetDescendants())do
+                if title.Name=='ControlTitle'then
+                    title.Position=UDim2.fromOffset(46,0);title.Size=UDim2.new(1,-118,0,48)
+                    local image=Instance.new('ImageLabel');image.Name='ToggleItemIcon';image.Image=config.Icon
+                    image.Position=UDim2.fromOffset(20,14);image.Size=UDim2.fromOffset(20,20)
+                    image.BackgroundTransparency=1;image.ScaleType=Enum.ScaleType.Fit;image.Parent=title.Parent
+                    break
+                end
+            end
+        end
+        return option
+    end
+    function group:CreateSubToggle(parent,config)
+        local option=self:CreateToggle(config)
+        local row=option.Frame
+        local container=Instance.new('Frame');container.Name='SubToggleContainer'
+        container.BackgroundTransparency=1;container.BorderSizePixel=0
+        container.Size=UDim2.new(1,0,0,38);container.LayoutOrder=row.LayoutOrder;container.Parent=row.Parent
+        row.Parent=container;row.Position=UDim2.fromOffset(18,0);row.Size=UDim2.new(1,-18,0,38)
+        for _,object in ipairs(row:GetDescendants())do
+            if object.Name=='ControlTitle'then object.TextSize=11;object.Size=UDim2.new(1,-92,0,38)
+            elseif object.Name=='ToggleTrack'then object.Position=UDim2.new(1,-19,0,11)end
+        end
+        local function refresh()
+            container.Visible=parent.Value==true
+            option:SetDisabled(parent.Value~=true)
+        end
+        parent:OnChanged(refresh);refresh()
+        option.Container=container
         return option
     end
     function group:CreateCombobox(config)

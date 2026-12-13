@@ -1767,7 +1767,176 @@ Visual.ItemSkinchanger = (function()
     return api
 end)()
 
+Visual.PerkESP=(function()
+    local api={Enabled=false,ShowNames=false}
+    local players=Liquidation.Services.Players
+    local localPlayer=Liquidation.Player
+    local rs=Liquidation.Services.ReplicatedStorage or game:GetService('ReplicatedStorage')
+    local run=Liquidation.Services.RunService
+    local http=game:GetService('HttpService')
+    local records,connections,catalog={},{},{}
+    local elapsed=0
+    local function disconnect(list)
+        for _,c in ipairs(list)do Liquidation.safeDisconnect(c)end
+        table.clear(list)
+    end
+    local function catalogFolder(folder)
+        if not folder then return end
+        for _,perk in ipairs(folder:GetChildren())do
+            if perk:IsA('Folder')then
+                local images={}
+                for level=1,3 do
+                    local icon=perk:FindFirstChild(tostring(level))
+                    if icon and (icon:IsA('ImageLabel')or icon:IsA('ImageButton'))then images[level]=icon.Image end
+                end
+                if next(images)then catalog[perk.Name]=images end
+            end
+        end
+    end
+    local function loadCatalog()
+        table.clear(catalog)
+        catalogFolder(rs:FindFirstChild('Perks'))
+        local killers=rs:FindFirstChild('Killers')
+        if killers then for _,killer in ipairs(killers:GetChildren())do catalogFolder(killer:FindFirstChild('Perks'))end end
+    end
+    local function readPerks(owner,record)
+        -- Same replicated roster and schema consumed by ResultsView.readRoster.
+        local roster=rs:FindFirstChild('MatchResults')
+        if not roster or roster:GetAttribute('Ready')~=true then
+            record.Roster=nil;record.Entry=nil;record.RawPerks=nil;record.RoundId=nil
+            return nil
+        end
+        local entry=roster:FindFirstChild(tostring(owner.UserId))
+        if not entry or entry:GetAttribute('UserId')~=owner.UserId then
+            record.Entry=nil;record.RawPerks=nil
+            return nil
+        end
+        local raw=entry:GetAttribute('Perks')
+        local round=roster:GetAttribute('RoundId')
+        if record.Roster==roster and record.Entry==entry and record.RoundId==round and record.RawPerks==raw then
+            return record.Perks
+        end
+        record.Roster=roster;record.Entry=entry;record.RoundId=round;record.RawPerks=raw
+        local list,found={},{}
+        if type(raw)~='string' then return list end
+        local ok,values=pcall(http.JSONDecode,http,raw)
+        if not ok or type(values)~='table' then return list end
+        for i=1,3 do
+            local value=values[i]
+            if type(value)=='table' and type(value.name)=='string' then
+                local name=value.name
+                local images=catalog[name]
+                local level=tonumber(value.level)
+                if images and not found[name] and level and level==level and level>=1 and level<=3 then
+                    level=math.floor(level)
+                    local image=images[level]
+                    if image and image~='' then
+                        found[name]=true;list[#list+1]={Name=name,Level=level,Image=image}
+                    end
+                end
+            end
+        end
+        return list
+    end
+    local function remove(owner)
+        local record=records[owner];if not record then return end
+        disconnect(record.Connections);disconnect(record.CharacterConnections)
+        if record.Gui then record.Gui:Destroy()end
+        records[owner]=nil
+    end
+    local function hide(record)
+        if record.Gui and record.Gui.Enabled then record.Gui.Enabled=false end
+    end
+    local function refresh(record)
+        local owner=record.Player
+        local character=owner.Character
+        local root=character and character:FindFirstChild('HumanoidRootPart')
+        local humanoid=character and character:FindFirstChildOfClass('Humanoid')
+        local role=owner.Team and owner.Team.Name:lower()or ''
+        local isRole=role:find('killer',1,true)or role:find('survivor',1,true)or character and (character:HasTag('Killer')or character:HasTag('Survivor'))
+        if not character or not root or not humanoid or humanoid.Health<=0 or not isRole then hide(record);return end
+        record.Perks=readPerks(owner,record)
+        local perks=record.Perks
+        if not perks or #perks==0 then hide(record);return end
+        if not record.Gui then
+            local parent=localPlayer:FindFirstChildOfClass('PlayerGui')
+            if not parent then return end
+            local gui=Instance.new('BillboardGui');gui.Name='LiquidationPerks_'..owner.UserId
+            gui.AlwaysOnTop=true;gui.LightInfluence=0;gui.MaxDistance=1000;gui.SizeOffset=Vector2.new(0,-.5);gui.Enabled=false
+            record.Gui=gui;record.Rows={}
+            for i=1,3 do
+                local row=Instance.new('Frame');row.Name='Perk'..i;row.BackgroundTransparency=1;row.Parent=gui
+                local icon=Instance.new('ImageLabel');icon.Name='Icon';icon.Size=UDim2.fromOffset(18,18);icon.BackgroundTransparency=1;icon.Parent=row
+                local name=Instance.new('TextLabel');name.Name='PerkName';name.Position=UDim2.fromOffset(23,0);name.Size=UDim2.fromOffset(195,18)
+                name.BackgroundTransparency=1;name.Font=Enum.Font.RobotoMono;name.TextSize=11;name.TextColor3=Color3.fromRGB(220,224,221)
+                name.TextStrokeColor3=Color3.new(0,0,0);name.TextStrokeTransparency=.3;name.TextXAlignment=Enum.TextXAlignment.Left
+                name.TextTruncate=Enum.TextTruncate.AtEnd;name.Parent=row
+                record.Rows[i]={Frame=row,Icon=icon,Name=name}
+            end
+            gui.Parent=parent
+        end
+        local gui=record.Gui
+        if gui.Adornee~=root then gui.Adornee=root end
+        local signature=api.ShowNames and 'names' or 'icons'
+        for _,perk in ipairs(perks)do signature..='|'..perk.Name..'|'..perk.Image end
+        if signature~=record.Signature then
+            gui.Size=UDim2.fromOffset(api.ShowNames and 220 or #perks*22,api.ShowNames and #perks*21 or 20)
+            for i,row in ipairs(record.Rows)do
+                local perk=perks[i];row.Frame.Visible=perk~=nil
+                if perk then
+                    row.Frame.Size=UDim2.fromOffset(api.ShowNames and 220 or 20,20)
+                    row.Frame.Position=UDim2.fromOffset(api.ShowNames and 0 or (i-1)*22,api.ShowNames and (i-1)*21 or 0)
+                    row.Icon.Image=perk.Image;row.Name.Text=perk.Name;row.Name.Visible=api.ShowNames
+                end
+            end
+            record.Signature=signature
+        end
+        local foot=character:FindFirstChild('LeftFoot')or character:FindFirstChild('Left Leg')
+        local down=foot and root.Position.Y-(foot.Position.Y-foot.Size.Y*.5)or humanoid.HipHeight+root.Size.Y*.5
+        local offset=Vector3.new(0,-math.max(1,down)-.35,0)
+        if gui.StudsOffsetWorldSpace~=offset then gui.StudsOffsetWorldSpace=offset end
+        if not gui.Enabled then gui.Enabled=true end
+    end
+    local function add(owner)
+        if owner==localPlayer or records[owner]then return end
+        local record={Player=owner,Connections={},CharacterConnections={},Dirty=true}
+        records[owner]=record
+        local function dirty()record.Dirty=true end
+        local function characterAdded(character)
+            disconnect(record.CharacterConnections);hide(record);record.Perks=nil;record.RawPerks=nil;record.Signature=nil;dirty()
+            record.CharacterConnections[#record.CharacterConnections+1]=character.AttributeChanged:Connect(dirty)
+            record.CharacterConnections[#record.CharacterConnections+1]=character.ChildAdded:Connect(dirty)
+            record.CharacterConnections[#record.CharacterConnections+1]=character.ChildRemoved:Connect(dirty)
+        end
+        record.Connections[#record.Connections+1]=owner.AttributeChanged:Connect(dirty)
+        record.Connections[#record.Connections+1]=owner.CharacterAdded:Connect(characterAdded)
+        record.Connections[#record.Connections+1]=owner.CharacterRemoving:Connect(function()hide(record);record.Perks=nil;dirty()end)
+        if owner.Character then characterAdded(owner.Character)end
+        refresh(record)
+    end
+    function api.SetEnabled(value)
+        api.Enabled=value==true
+        disconnect(connections)
+        if not api.Enabled then for owner in pairs(records)do remove(owner)end;return end
+        loadCatalog()
+        connections[#connections+1]=players.PlayerAdded:Connect(add)
+        connections[#connections+1]=players.PlayerRemoving:Connect(remove)
+        for _,owner in ipairs(players:GetPlayers())do add(owner)end
+        elapsed=0
+        connections[#connections+1]=run.Heartbeat:Connect(function(dt)
+            elapsed+=dt;if elapsed<.2 then return end;elapsed=0
+            for _,record in pairs(records)do refresh(record)end
+        end)
+    end
+    function api.SetShowNames(value)
+        api.ShowNames=value==true
+        if api.Enabled then for _,record in pairs(records)do refresh(record)end end
+    end
+    return api
+end)()
+
 function Visual.Cleanup()
+    Visual.PerkESP.SetEnabled(false)
     Visual.ItemSkinchanger.Disable()
     Visual.ItemSkinchanger.SetStatusCallback(nil)
     Visual.KillerAttackRadius.Disable()

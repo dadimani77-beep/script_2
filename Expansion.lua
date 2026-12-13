@@ -2,7 +2,7 @@ local Liquidation = _G.Liquidation
 assert(Liquidation, "Liquidation must initialize first")
 local X = {Flags = {}, RecoveryScale = 0.1, ChainRange = 100, ChainSpeed = 220, ChainRadius = 3,
 TrapDistance = 8, ShieldRadius = 2, AutoRange = 5, HealThreshold = 85, DodgeRadius = 9,
-AimRange = 100, AimFov = 180, AimSmooth = 14, ParryRange = 9, ParryLead = 0.12, ThreatStopRange = 14,
+AimRange = 100, AimFov = 180, AimSmooth = 14, ParryRange = 10, ParryLead = 0.12, ThreatStopRange = 14,
 Stats = {Patches = 0, Contexts = 0, Actions = 0, Errors = 0}}
 local players, rs, run, input = Liquidation.Services.Players, Liquidation.Services.ReplicatedStorage, Liquidation.Services.RunService, Liquidation.Services.UserInputService
 local player, collection = Liquidation.Player, game:GetService("CollectionService")
@@ -612,18 +612,12 @@ end
 function X.Set(key, enabled)
 if destroyed then return end
 X.Flags[key] = enabled == true
-if key == "NativeAutoParry" and enabled then
-local survivor = Liquidation.Modules and Liquidation.Modules.Survivor
-if survivor then
-for _, name in ipairs({"AutoParry"}) do
-local old = survivor[name]
-if old and type(old.Disable) == "function" then pcall(old.Disable) end
+if key == "NativeAutoParry" then
+X.Flags.NativeAutoParry = false
+if X.PrimaryParry then
+ if enabled then X.PrimaryParry.Enable()else X.PrimaryParry.Disable()end
 end
-end
-local library = Liquidation.Library
-for _, option in pairs(library and library.Options or {}) do
-if (option.Title == "Auto Parry" or option.Title == "AutoParry") and option.Value and type(option.SetValue) == "function" then option:SetValue(false) end
-end
+return
 end
 if not enabled and (key == "AutoRepair" or key == "AutoHeal" or key == "AutoExit" or key == "AutoBandage") then stopOwned() end
 X.Refresh()
@@ -674,9 +668,7 @@ local definitions = {
 {"Butcher","Traps","TrapSlopes","[Experimental] Trap Slope Unlock","Allows local placement previews on steeper surfaces."},
 {"Butcher","Traps","TrapNearHooks","[Experimental] Trap Near Hooks","Removes the local hook clearance restriction."},
 {"Butcher","Traps","TrapOverlap","[Experimental] Trap Player Clearance","Removes the local player clearance restriction."},
-{"Items","Parrying Dagger","NativeAutoParry","Animation Auto Parry","Parries detected killer swings using the equipped dagger."},
-{"Items","Parrying Dagger","ParryFacing","Require Killer Facing You","Ignores swings directed away from you."},
-{"Items","Parrying Dagger","ParryAutoEquip","Auto Equip Dagger","Equips your dagger when a nearby swing is detected."},
+{"Survivor","Auto Parry","NativeAutoParry","Auto Parry","Parries detected nearby killer windups and swings."},
 {"Items","Parrying Dagger","DaggerLowHealth","[Experimental] Low Health Parry","Allows local parry attempts at low health."},
 {"Items","Parrying Dagger","DaggerSilence","[Experimental] Parry While Silenced","Allows local parry attempts while silenced."},
 {"Items","Healing","AutoBandage","Auto Use Bandage","Starts your equipped bandage when your health drops."},
@@ -726,12 +718,17 @@ return sections[key]
 end
 for _, def in ipairs(definitions) do
 local key = def[3]
-options[key] = group(def[1], def[2]):CreateToggle({Name = def[4], Description = def[5], Default = false, Callback = function(value) X.Set(key, value) end})
+local icon
+if key=='NativeAutoParry'then
+ local items=rs:FindFirstChild('Items');local dagger=items and items:FindFirstChild('Parrying Dagger')
+ icon=dagger and dagger:IsA('Decal')and dagger.Texture or 'rbxassetid://76822757630703'
+end
+options[key] = group(def[1], def[2]):CreateToggle({Name = def[4], Description = def[5], Default = false, Icon=icon, Callback = function(value) X.Set(key, value) end})
 end
 local function slider(tab, section, key, name, low, high, rounding)
 group(tab, section):CreateSlider({Name = name, Description = "Adjusts " .. name:lower() .. ".", Min = low, Max = high, Default = X[key], Rounding = rounding or 0,
 Callback = function(value)
-if finite(value) then X[key] = math.clamp(value, low, high); X.Refresh() end
+if finite(value) then X[key] = math.clamp(value, low, high); if key=="ParryRange"and X.PrimaryParry then X.PrimaryParry.SetRange(X[key])else X.Refresh()end end
 end})
 end
 slider("Butcher","Chain","ChainRange","Chain Flight Range",50,200)
@@ -743,8 +740,7 @@ slider("Items","Healing","HealThreshold","Auto Item Health Percent",30,100)
 slider("Survivor","Automation","AutoRange","Automation Distance",2,10,1)
 slider("Survivor","Automation","ThreatStopRange","Stop Action Threat Distance",6,24,1)
 slider("Survivor","Pallet Assist","DodgeRadius","Pallet Threat Distance",4,14,1)
-slider("Items","Parrying Dagger","ParryRange","Animation Parry Distance",3,14,1)
-slider("Items","Parrying Dagger","ParryLead","Parry Movement Lead",0,0.25,2)
+slider("Survivor","Auto Parry","ParryRange","Parry Range",0,20,1)
 slider("Butcher","Aiming","AimRange","Projectile Aim Range",20,180)
 slider("Butcher","Aiming","AimFov","Projectile Aim FOV",40,400)
 slider("Butcher","Aiming","AimSmooth","Projectile Aim Smoothness",3,30)
@@ -757,9 +753,14 @@ group("Rage","Diagnostics"):CreateButton({Name = "Print Module Status", Descript
 print("[Liquidation N4] contexts=" .. X.Stats.Contexts .. " patches=" .. X.Stats.Patches .. " actions=" .. X.Stats.Actions .. " errors=" .. X.Stats.Errors)
 end})
 end
+function X.BindAutoParry(primary)
+X.PrimaryParry=primary
+X.ParryRange=primary.GetRange()
+end
 function X.Cleanup()
 if destroyed then return end
 if X.NativeCommits then X.NativeCommits.Cleanup()end
+if X.RestorePrimaryParry then X.RestorePrimaryParry()end
 stopOwned()
 destroyed = true; scanGeneration += 1
 clearKillers()
@@ -785,9 +786,20 @@ X.NativeCommits=(function()
     end
     local function values(fn)
         local getter=getupvalues or debug and debug.getupvalues
-        if type(getter)~='function'then return end
-        local ok,result=pcall(getter,fn)
-        if ok and type(result)=='table'then return result end
+        if type(getter)=='function'then
+            local ok,result=pcall(getter,fn)
+            if ok and type(result)=='table'then return result end
+        end
+        local single=getupvalue or debug and debug.getupvalue
+        if type(single)~='function'then return end
+        local result={}
+        for i=1,32 do
+            local ok,a,b=pcall(single,fn,i)
+            if not ok then break end
+            if a==nil and b==nil then break end
+            result[i]=type(a)=='string'and b~=nil and b or a
+        end
+        return result
     end
     local function named(fn)
         if debug and type(debug.info)=='function'then local ok,name=pcall(debug.info,fn,'n');if ok and name and name~=''then return name end end
@@ -800,6 +812,20 @@ X.NativeCommits=(function()
         local object=ok and type(environment)=='table'and environment.script
         if typeof(object)=='Instance'and object:IsA('ModuleScript')then return object.Name end
     end
+    local function shotSignature(fn)
+        local u=values(fn)
+        if not u or type(u[3])~='table'or type(u[3].STEPS)~='table'or type(u[3].stepFor)~='function'or not finite(u[4])or typeof(u[5])~='Instance'then return false end
+        local name=named(fn)
+        if name=='shootNow'then return true end
+        local constants=getconstants or debug and debug.getconstants
+        if type(constants)=='function'then
+            local ok,list=pcall(constants,fn)
+            local roll,shots=false,false
+            if ok and type(list)=='table'then for _,v in pairs(list)do if v=='tofRoll'then roll=true elseif v=='shots'then shots=true end end end
+            return roll and shots
+        end
+        return false
+    end
     local function readShot(fn,now,requestedStep)
         local u=values(fn)
         if not u then return end
@@ -807,7 +833,7 @@ X.NativeCommits=(function()
         if type(tuning)~='table'or type(tuning.STEPS)~='table'or type(tuning.stepFor)~='function'or not finite(started)then return end
         if typeof(item)~='Instance'or not item.Parent then return end
         local c=player.Character
-        if not c or not item:IsDescendantOf(c)then return end
+        if not c or (u[7]~=c and not item:IsDescendantOf(c))then return end
         local roll=item:GetAttribute('tofRoll')
         local shots=item:GetAttribute('shots')
         if shots==nil then shots=1 end
@@ -825,7 +851,8 @@ X.NativeCommits=(function()
     end
     local function bindShoot(fn)
         if hooks[fn]then return end
-        local entry={Function=fn}
+        local entry={Function=fn,Original=fn}
+        if type(hookfunction)~='function'then hooks[fn]=entry;seen[fn]=true;shooters[#shooters+1]=entry;return end
         local function guard(...)
             if not disposed and N.Flags.JamGuard then
                 local now=select(1,...)
@@ -840,8 +867,8 @@ X.NativeCommits=(function()
             return entry.Original(...)
         end
         local ok,original=pcall(hookfunction,fn,guard)
-        if not ok or type(original)~='function'then return end
-        entry.Original=original;hooks[fn]=entry;seen[fn]=true;seen[original]=true;shooters[#shooters+1]=entry
+        if not ok or type(original)~='function'then hooks[fn]=entry;seen[fn]=true;shooters[#shooters+1]=entry;return end
+        entry.Hooked=true;entry.Original=original;hooks[fn]=entry;seen[fn]=true;seen[original]=true;shooters[#shooters+1]=entry
     end
     local sent=setmetatable({},{__mode='k'})
     local function bindBreak(fn)
@@ -877,26 +904,49 @@ X.NativeCommits=(function()
             return entry.Original(kind,target,id,character,...)
         end
         local ok,original=pcall(hookfunction,fn,commit)
-        if ok and type(original)=='function'then entry.Original=original;hooks[fn]=entry;seen[fn]=true;seen[original]=true end
+        if ok and type(original)=='function'then entry.Hooked=true;entry.Original=original;hooks[fn]=entry;seen[fn]=true;seen[original]=true end
     end
     local function scan()
         if scanning or disposed then return end
-        if type(getgc)~='function'or type(hookfunction)~='function'then report('This executor lacks the required function hooks.');return end
-        local getter=getupvalues or debug and debug.getupvalues
-        if type(getter)~='function'then report('This executor cannot inspect the loaded controllers.');return end
+        if type(getgc)~='function'and type(getconnections)~='function'then report('This executor cannot inspect the loaded controllers.');return end
+        if (N.Flags.JamGuard or N.Flags.FastBreak)and type(hookfunction)~='function'then report('Function hooks are unavailable; only preview can work.')end
         scanning=true
         local token=epoch
-        local ok,objects=pcall(getgc,true)
-        if not ok then ok,objects=pcall(getgc)end
-        if ok and type(objects)=='table'then
+        local objects={}
+        if type(getgc)=='function'then
+            local ok,result=pcall(getgc,true)
+            if not ok then ok,result=pcall(getgc)end
+            if ok and type(result)=='table'then objects=result end
+        end
+        local inspected={}
+        local function collect(fn,depth)
+            if type(fn)~='function'or inspected[fn]or seen[fn]then return end
+            inspected[fn]=true
+            if shotSignature(fn)then objects[#objects+1]=fn;return end
+            if depth>0 then local u=values(fn);if u then for _,value in pairs(u)do if type(value)=='function'then collect(value,depth-1)end end end end
+        end
+        if type(getconnections)=='function'then
+            local function signalFunctions(signal)
+                local ok,list=pcall(getconnections,signal)
+                if ok and type(list)=='table'then for _,connection in ipairs(list)do
+                    local good,fn=pcall(function()return connection.Function end)
+                    if good then collect(fn,3)end
+                end end
+            end
+            signalFunctions(input.InputBegan);signalFunctions(input.InputEnded)
+            local gui=player:FindFirstChildOfClass('PlayerGui')
+            local mobile=gui and gui:FindFirstChild('Survivor-mob')
+            local controls=mobile and mobile:FindFirstChild('Controls')
+            if controls then for _,button in ipairs(controls:GetChildren())do if button:IsA('GuiButton')then signalFunctions(button.MouseButton1Down);signalFunctions(button.MouseButton1Up)end end end
+        end
+        if type(objects)=='table'then
             for i,fn in ipairs(objects)do
                 if disposed or token~=epoch then break end
                 if type(fn)=='function'and not seen[fn]then
                     local name=named(fn)
-                    if name=='shootNow'and (N.Flags.Preview or N.Flags.JamGuard)and scriptName(fn)=='TwistoffateClient'then
-                        local u=values(fn)
-                        if u and type(u[3])=='table'and type(u[3].STEPS)=='table'and typeof(u[5])=='Instance'then bindShoot(fn)end
-                    elseif name=='handleBreak'and N.Flags.FastBreak and scriptName(fn)=='KillerActionController'then bindBreak(fn)end
+                    if (N.Flags.Preview or N.Flags.JamGuard)and shotSignature(fn)then
+                        bindShoot(fn)
+                    elseif name=='handleBreak'and N.Flags.FastBreak and type(hookfunction)=='function'and scriptName(fn)=='KillerActionController'then bindBreak(fn)end
                 end
                 if i%200==0 then task.wait()end
             end
@@ -915,9 +965,14 @@ X.NativeCommits=(function()
         end
         if not prediction then hidePreview();return end
         local playerGui=player:FindFirstChildOfClass('PlayerGui')
-        local crosshairGui=playerGui and playerGui:FindFirstChild('TofCrosshair')
-        local crosshair=crosshairGui and crosshairGui:FindFirstChild('Crosshair')
-        if not crosshair or not crosshairGui.Enabled or not crosshair.Visible then hidePreview();return end
+        local crosshairGui,crosshair
+        if playerGui then for _,candidate in ipairs(playerGui:GetChildren())do
+            if candidate.Name=='TofCrosshair'and candidate:IsA('ScreenGui')and candidate.Enabled then
+                local aim=candidate:FindFirstChild('Crosshair')
+                if aim and aim.Visible then crosshairGui,crosshair=candidate,aim end
+            end
+        end end
+        if not crosshair then hidePreview();return end
         local requested=tonumber(N.PreviewStep:match('%d+'))
         if requested then prediction=readShot(source,now,requested)or prediction end
         if not screen then
@@ -951,8 +1006,11 @@ X.NativeCommits=(function()
     local heartbeat=run.Heartbeat:Connect(function(dt)
         if disposed or not (N.Flags.FastBreak or N.Flags.JamGuard or N.Flags.Preview)then return end
         elapsed+=dt;if elapsed<.1 then return end;elapsed=0
-        if os.clock()>=nextScan then nextScan=os.clock()+2;task.spawn(scan)end
+        if os.clock()>=nextScan then nextScan=os.clock()+.75;task.spawn(scan)end
         updatePreview()
+    end)
+    local inputWatch=input.InputBegan:Connect(function()
+        if not disposed and (N.Flags.Preview or N.Flags.JamGuard)then task.defer(scan)end
     end)
     function N.CreateUI(window)
         local killer=window:CreateTab({Name='Killer'}):CreateGroup({Name='Generator Commit',Column='Right'})
@@ -965,9 +1023,9 @@ X.NativeCommits=(function()
     end
     function N.Cleanup()
         if disposed then return end
-        disposed=true;epoch+=1;heartbeat:Disconnect()
+        disposed=true;epoch+=1;heartbeat:Disconnect();inputWatch:Disconnect()
         if screen then screen:Destroy();screen=nil end
-        for fn,entry in pairs(hooks)do pcall(hookfunction,fn,entry.Original)end
+        for fn,entry in pairs(hooks)do if entry.Hooked then pcall(hookfunction,fn,entry.Original)end end
         table.clear(hooks);table.clear(seen);table.clear(shooters);table.clear(N.Flags)
     end
     return N
