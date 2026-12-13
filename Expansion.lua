@@ -760,6 +760,7 @@ end
 function X.Cleanup()
 if destroyed then return end
 if X.NativeCommits then X.NativeCommits.Cleanup()end
+if X.NativeOverrides then X.NativeOverrides.Cleanup()end
 if X.RestorePrimaryParry then X.RestorePrimaryParry()end
 stopOwned()
 destroyed = true; scanGeneration += 1
@@ -840,7 +841,7 @@ X.NativeCommits=(function()
         if not finite(shots)then return end
         local ok,step=pcall(tuning.stepFor,math.max(0,now-started))
         if not ok then return end
-        step=requestedStep or step
+        step=requestedStep or (X.NativeOverrides and X.NativeOverrides.Flags.TwistCharge and 3)or step
         local config=tuning.STEPS[step]
         if type(config)~='table'then return end
         local threshold=shots>0 and config.jam or config.empty
@@ -875,7 +876,7 @@ X.NativeCommits=(function()
         if hooks[fn]then return end
         local entry={Function=fn}
         local function commit(kind,target,id,character,...)
-            if not disposed and N.Flags.FastBreak and kind=='generator'and id~=nil and character==player.Character then
+            if not disposed and ((N.Flags.FastBreak and kind=='generator')or (N.Flags.FastPallet and kind=='pallet'))and id~=nil and character==player.Character then
                 local u=values(entry.Original)
                 local validate,controller,state,mother=u and u[1],u and u[4],u and u[5],u and u[2]
                 local activeCharacter=u and u[7]
@@ -885,18 +886,21 @@ X.NativeCommits=(function()
                         local before=state.actionToken
                         local token=epoch
                         task.defer(function()
-                            if disposed or token~=epoch or not N.Flags.FastBreak or player.Character~=character or not target.Parent then return end
+                            if disposed or token~=epoch or not ((kind=='generator'and N.Flags.FastBreak)or (kind=='pallet'and N.Flags.FastPallet))or player.Character~=character or not target.Parent then return end
                             if not finite(before)or state.actionToken~=before+1 or not state.isBreaking or mother:GetAttribute('InteractionAnswered')~=id then return end
                             local ok,valid=pcall(validate,kind,id,character)
                             if not ok or not valid or not controller.isActionToken(state.actionToken)then return end
                             if sent[character]==id then return end
-                            local remotes=rs:FindFirstChild('Remotes');local generators=remotes and remotes:FindFirstChild('Generator')
-                            local marker=generators and generators:FindFirstChild('BreakGenMarker')
+                            local marker
+                            if kind=='generator'then marker=remote('Generator.BreakGenMarker')
+                            else marker=remote('Pallet.Jason.PalletBreakMarker')end
                             if not marker or not marker:IsA('RemoteEvent')then return end
                             sent[character]=id
-                            local success=pcall(marker.FireServer,marker,target,id,character,'Break')
-                            if success then report('Early generator Break marker sent; server acceptance is not confirmed.')
-                            else sent[character]=nil;report('Could not send generator commit.')end
+                            local success
+                            if kind=='generator'then success=pcall(marker.FireServer,marker,target,id,character,'Break')
+                            else success=pcall(marker.FireServer,marker,id,character)end
+                            if success then report('Early '..kind..' Break marker sent; server acceptance is not confirmed.')
+                            else sent[character]=nil;report('Could not send '..kind..' commit.')end
                         end)
                     end
                 end
@@ -909,7 +913,7 @@ X.NativeCommits=(function()
     local function scan()
         if scanning or disposed then return end
         if type(getgc)~='function'and type(getconnections)~='function'then report('This executor cannot inspect the loaded controllers.');return end
-        if (N.Flags.JamGuard or N.Flags.FastBreak)and type(hookfunction)~='function'then report('Function hooks are unavailable; only preview can work.')end
+        if (N.Flags.JamGuard or N.Flags.FastBreak or N.Flags.FastPallet)and type(hookfunction)~='function'then report('Function hooks are unavailable; only preview can work.')end
         scanning=true
         local token=epoch
         local objects={}
@@ -946,7 +950,7 @@ X.NativeCommits=(function()
                     local name=named(fn)
                     if (N.Flags.Preview or N.Flags.JamGuard)and shotSignature(fn)then
                         bindShoot(fn)
-                    elseif name=='handleBreak'and N.Flags.FastBreak and type(hookfunction)=='function'and scriptName(fn)=='KillerActionController'then bindBreak(fn)end
+                    elseif name=='handleBreak'and (N.Flags.FastBreak or N.Flags.FastPallet) and type(hookfunction)=='function'and scriptName(fn)=='KillerActionController'then bindBreak(fn)end
                 end
                 if i%200==0 then task.wait()end
             end
@@ -1004,7 +1008,7 @@ X.NativeCommits=(function()
         if on then task.spawn(scan)end
     end
     local heartbeat=run.Heartbeat:Connect(function(dt)
-        if disposed or not (N.Flags.FastBreak or N.Flags.JamGuard or N.Flags.Preview)then return end
+        if disposed or not (N.Flags.FastBreak or N.Flags.FastPallet or N.Flags.JamGuard or N.Flags.Preview)then return end
         elapsed+=dt;if elapsed<.1 then return end;elapsed=0
         if os.clock()>=nextScan then nextScan=os.clock()+.75;task.spawn(scan)end
         updatePreview()
@@ -1029,6 +1033,285 @@ X.NativeCommits=(function()
         table.clear(hooks);table.clear(seen);table.clear(shooters);table.clear(N.Flags)
     end
     return N
+end)()
+
+X.NativeOverrides=(function()
+    local O={Flags={},EndlagSpeed=16,EndlagTime=.15,UnhookTime=.4,DashExtension=.2}
+    local disposed=false
+    local hooks,upvalues,watchers,labels={}, {}, {}, {}
+    local dashStates=setmetatable({},{__mode='k'})
+    local nextScan,scanning=0,false
+    local callOriginal,callWrapper
+    local lastCarry
+    local function status(key,message)
+        if labels[key]then labels[key]:SetDesc(message)end
+    end
+    local function active(key)return not disposed and O.Flags[key]==true end
+    local function getValues(fn)
+        local getter=getupvalues or debug and debug.getupvalues
+        if type(getter)~='function'then return nil end
+        local ok,result=pcall(getter,fn)
+        return ok and type(result)=='table'and result or nil
+    end
+    local function source(fn)
+        local ok,env=pcall(getfenv,fn)
+        return ok and type(env)=='table'and env.script or nil
+    end
+    local function fnName(fn)
+        local ok,name=pcall(function()return debug.info(fn,'n')end)
+        return ok and name or nil
+    end
+    local function bind(fn,factory)
+        if type(fn)~='function'or hooks[fn]or type(hookfunction)~='function'then return false end
+        local entry={Target=fn}
+        local wrapper=factory(function(...)return entry.Original(...)end)
+        local ok,original=pcall(hookfunction,fn,wrapper)
+        if not ok or type(original)~='function'then return false end
+        entry.Original=original;hooks[fn]=entry;hooks[original]=entry
+        return true
+    end
+    local function patchValue(fn,index,value)
+        local setter=setupvalue or debug and debug.setupvalue
+        if type(setter)~='function'then return false end
+        local values=getValues(fn)
+        if not values or type(values[index])~='number'then return false end
+        local list=upvalues[fn]or {};upvalues[fn]=list
+        local entry=list[index]
+        if entry and values[index]~=entry.Applied then return false end
+        if not entry then entry={Original=values[index]};list[index]=entry end
+        local ok=pcall(setter,fn,index,value)
+        if ok then entry.Applied=value end
+        return ok
+    end
+    local function restoreValues()
+        local setter=setupvalue or debug and debug.setupvalue
+        if type(setter)=='function'then for fn,list in pairs(upvalues)do
+            local values=getValues(fn)
+            for index,entry in pairs(list)do if values and values[index]==entry.Applied then pcall(setter,fn,index,entry.Original)end end
+        end end
+        table.clear(upvalues)
+    end
+    local function shieldDirection(original,root,direction,...)
+        if active('ShieldFacing')and player.Character and root:IsDescendantOf(player.Character)then
+            local target=nearestTarget(25,'Killer',false)
+            if target then
+                local offset=target.Position-root.Position
+                offset=Vector3.new(offset.X,0,offset.Z)
+                if offset.Magnitude>.01 then direction=offset.Unit end
+            end
+        end
+        return original(root,direction,...)
+    end
+    local function attachDash(state)
+        if type(state)~='table'or not own(state.character)or dashStates[state]then return state end
+        local raw=rawget(state,'stop')
+        local original=state.stop
+        if type(original)~='function'then return state end
+        local entry={Original=original,Raw=raw};dashStates[state]=entry
+        entry.Wrapper=function(self,reason)
+            reason=reason or self.reason or 'finished'
+            local c=self.character
+            local safe=own(c)and c.Parent and self.root and self.root.Parent and not self.root.Anchored and self.humanoid and self.humanoid.Health>0
+                and not c:GetAttribute('IsStunned')and not c:GetAttribute('IsCarrying')
+            local override=(reason=='finished'and active('DashTime'))or (reason=='blocked'and active('DashCollision'))
+            if safe and override then
+                local now=os.clock()
+                entry.Until=entry.Until or now+O.DashExtension
+                if now<entry.Until then
+                    self.finishing=false;self.reason=nil
+                    if reason=='finished'then self.time=0 end
+                    return
+                end
+            end
+            return original(self,reason)
+        end
+        state.stop=entry.Wrapper
+        return state
+    end
+    local function requestHook()
+        if callWrapper or type(hookmetamethod)~='function'or type(getnamecallmethod)~='function'then return end
+        local wrapper=function(self,...)
+            if disposed or getnamecallmethod()~='FireServer'then return callOriginal(self,...)end
+            local args=table.pack(...)
+            if active('TwistCharge')and self==remote('Items.Twist of Fate.Fire')and args.n>=3 then
+                args[3]=3
+            elseif active('FlaskSilent')and self==remote('Killers.Cure.ThrowFlask')then
+                -- Only rewrite an unambiguous (origin, unit direction, ...) request.
+                if typeof(args[1])=='Vector3'and typeof(args[2])=='Vector3'and math.abs(args[2].Magnitude-1)<.05 then
+                    local c=player.Character;local root=c and c:FindFirstChild('HumanoidRootPart')
+                    local target=nearestTarget(X.AimRange,'Survivor',true,X.AimFov)
+                    local tuning=mod('Killers.Cure.FlaskTrajectory')
+                    if root and (args[1]-root.Position).Magnitude<=15 and target and tuning then
+                        local direction=solveBallistic(args[1],target.Position,target.AssemblyLinearVelocity,tuning.ThrowSpeed,tuning.Gravity,tuning.UpBias,X.Flags.FlaskHighArc)
+                        if direction then args[2]=direction;status('FlaskSilent','Throw direction updated using ballistic lead.')end
+                    end
+                else status('FlaskSilent','ThrowFlask schema differs: request left unchanged.')end
+            end
+            return callOriginal(self,table.unpack(args,1,args.n))
+        end
+        if type(newcclosure)=='function'then wrapper=newcclosure(wrapper)end
+        local ok,original=pcall(hookmetamethod,game,'__namecall',wrapper)
+        if ok and type(original)=='function'then callOriginal=original;callWrapper=wrapper end
+    end
+    local function cameraHook()
+        local event=remote('Mechanics.cameshake')
+        if not event then
+            local remotes=rs:FindFirstChild('Remotes')
+            event=remotes and remotes:FindFirstChild('cameshake',true)
+        end
+        if not event or type(getconnections)~='function'then return end
+        local ok,list=pcall(getconnections,event.OnClientEvent)
+        if not ok then return end
+        for _,connection in ipairs(list)do
+            local success,fn=pcall(function()return connection.Function end)
+            local scriptObject=success and type(fn)=='function'and source(fn)
+            if scriptObject and scriptObject.Name=='forgevfx and shakes'and fnName(fn)=='onCamShake'then
+                bind(fn,function(original)return function(...)
+                    if active('CameraBlock')then return end
+                    return original(...)
+                end end)
+                status('CameraBlock','Only onCamShake is filtered; other event listeners are preserved.')
+            end
+        end
+    end
+    local function carryHook()
+        if watchers.Carry then return end
+        local event=remote('Carry.CarryAnim')
+        if not event then return end
+        watchers.Carry=event.OnClientEvent:Connect(function(_,token)
+            if not active('CarrySkip')or token==nil or token==lastCarry then return end
+            local c=player.Character
+            if not c or not player.Team or not player.Team.Name:lower():find('killer',1,true)then return end
+            lastCarry=token
+            task.defer(function()
+                if active('CarrySkip')and player.Character==c then
+                    fire('Carry.CarryAnimDone',token)
+                    status('CarrySkip','CarryAnimDone sent with the received token; server acceptance unconfirmed.')
+                end
+            end)
+        end)
+    end
+    local function inspect()
+        if disposed or scanning then return end
+        scanning=true
+        if active('CameraBlock')then cameraHook()end
+        if active('CarrySkip')then carryHook()end
+        local needs=active('ShieldEndlag')
+        if needs and type(getgc)=='function'then
+            local ok,list=pcall(getgc,true)
+            if ok and type(list)=='table'then for i,fn in ipairs(list)do
+                if disposed then break end
+                if type(fn)=='function'and not hooks[fn]then
+                    local name=fnName(fn)
+                    if name=='startEndlag'and active('ShieldEndlag')then
+                        local object=source(fn);local u=object and object.Name=='RiotShieldClient'and getValues(fn)
+                        if u and type(u[1])=='number'and type(u[3])=='number'and type(u[6])=='number'and type(u[7])=='function'then
+                            patchValue(fn,3,O.EndlagSpeed);patchValue(fn,6,O.EndlagTime)
+                            local coast=getValues(u[7])
+                            if coast and type(coast[10])=='number'then
+                                patchValue(u[7],10,O.EndlagSpeed)
+                                if type(coast[6])=='number'then patchValue(u[7],6,math.min(.5,O.EndlagTime))end
+                            end
+                            status('ShieldEndlag','Local recovery speed and duration updated.')
+                        end
+                    elseif name=='stopRushVisual'and active('ShieldEndlag')then
+                        local object=source(fn);local u=object and object.Name=='RiotShieldClient'and getValues(fn)
+                        if u and typeof(u[2])=='Instance'and type(u[3])=='number'then patchValue(fn,3,O.EndlagTime)end
+                    end
+                end
+                if i%300==0 then task.wait()end
+            end end
+        end
+        scanning=false
+    end
+    function O.Refresh()
+        if active('UnhookTime')then
+            local config=mod('Survivors.SurvivorConfig')
+            if config then put('NativeUnhookTime',config,'UNHOOK_DURATION',O.UnhookTime)end
+        else restore('NativeUnhookTime')end
+        if active('ShieldEndlag')then
+            local config=mod('Items.RiotShield.RiotShieldHitbox')
+            if config then put('NativeShieldEndlag',config,'ENDLAG_SPEED',O.EndlagSpeed);put('NativeShieldEndlag',config,'ENDLAG_TIME',O.EndlagTime);put('NativeShieldEndlag',config,'ENDLAG_EASE_TIME',math.min(.5,O.EndlagTime))end
+        else restoreValues();restore('NativeShieldEndlag')end
+        if active('ShieldFacing')then
+            wrap('NativeShieldFacing',mod('Items.RiotShield.RiotShieldHitbox'),'killerCFrame',function(original)return function(...)return shieldDirection(original,...)end end)
+        else restore('NativeShieldFacing')end
+        if active('DashTime')or active('DashCollision')then
+            wrap('NativeDash',mod('Killers.HiddenMarkDash'),'new',function(original)return function(c,d,...)
+                local state=original(c,d,...)
+                return attachDash(state)
+            end end)
+        else
+            restore('NativeDash')
+            for state,entry in pairs(dashStates)do
+                if state.stop==entry.Wrapper then state.stop=entry.Raw end
+                if not state.stopped then pcall(entry.Original,state,'cancelled')end
+                dashStates[state]=nil
+            end
+        end
+        if active('TwistCharge')or active('FlaskSilent')then requestHook()end
+        nextScan=0;task.spawn(inspect)
+    end
+    function O.Set(key,on)
+        O.Flags[key]=on==true
+        if key=='PalletCommit'then X.NativeCommits.Set('FastPallet',on)end
+        O.Refresh()
+    end
+    local heartbeat=run.Heartbeat:Connect(function()
+        if disposed or os.clock()<nextScan then return end
+        local wanted=false;for _,on in pairs(O.Flags)do if on then wanted=true;break end end
+        if not wanted then return end
+        nextScan=os.clock()+1.5;task.spawn(inspect)
+    end)
+    function O.CreateUI(window)
+        local function group(tab,name)return window:CreateTab({Name=tab}):CreateGroup({Name=name,Column='Right'})end
+        local function toggle(g,key,title,description)
+            g:CreateToggle({Name=title,Default=false,Description=description,Callback=function(on)O.Set(key,on)end})
+        end
+        local function slider(g,key,title,low,high,rounding)
+            g:CreateSlider({Name=title,Min=low,Max=high,Default=O[key],Rounding=rounding or 0,Callback=function(value)if finite(value)then O[key]=math.clamp(value,low,high);O.Refresh()end end})
+        end
+        local twist=group('Items','Twist Outcome')
+        toggle(twist,'TwistCharge','Twist Charge Override','Sets the outgoing Fire charge step to 3.')
+        local actions=group('Killer','Action Commits')
+        toggle(actions,'PalletCommit','Fast Pallet Break Commit','Commits the confirmed active pallet action early.')
+        labels.PalletCommit=actions:CreateLabel({Text='Uses the current interaction ID and action token.'})
+        toggle(actions,'CarrySkip','Carry Animation Skip','Sends CarryAnimDone with the received carry token.')
+        labels.CarrySkip=actions:CreateLabel({Text='Waiting for an enabled carry action.'})
+        local camera=group('Visual','Camera Effects')
+        toggle(camera,'CameraBlock','Selective Camera Effect Block','Filters only the onCamShake callback.')
+        labels.CameraBlock=camera:CreateLabel({Text='Other listeners remain connected.'})
+        local shield=group('Items','Riot Shield')
+        toggle(shield,'ShieldEndlag','Shield Endlag Override','Changes local recovery speed and duration.')
+        labels.ShieldEndlag=shield:CreateLabel({Text='Applies to the loaded shield controller.'})
+        slider(shield,'EndlagSpeed','Shield Endlag Speed',1,30)
+        slider(shield,'EndlagTime','Shield Endlag Duration',.05,2,2)
+        toggle(shield,'ShieldFacing','Shield Contact Faces Killer','Rotates the local contact box toward the nearest Killer.')
+        local dash=group('Killer','Hidden Dash')
+        toggle(dash,'DashTime','[Experimental] Override Dash Time Stop','Extends the local finished stop within a bounded extra window.')
+        toggle(dash,'DashCollision','[Experimental] Override Dash Collision Stop','Delays blocked stops; death, stun and cancellation still stop the dash.')
+        slider(dash,'DashExtension','Dash Extra Window',.05,.5,2)
+        local flask=group('Killer','Cure')
+        toggle(flask,'FlaskSilent','Flask Silent Aim','Ballistic lead for unambiguous ThrowFlask origin/direction requests.')
+        labels.FlaskSilent=flask:CreateLabel({Text='Requires an outgoing (origin, unit direction) request; other schemas are left unchanged.'})
+        local interactions=group('Survivor','Interactions')
+        toggle(interactions,'UnhookTime','Local Unhook Time Override','Changes the local UNHOOK_DURATION configuration.')
+        slider(interactions,'UnhookTime','Unhook Hold Duration',.1,3,2)
+    end
+    function O.Cleanup()
+        if disposed then return end
+        table.clear(O.Flags);O.Refresh();disposed=true
+        heartbeat:Disconnect()
+        for _,connection in pairs(watchers)do connection:Disconnect()end
+        local restored={}
+        for _,entry in pairs(hooks)do if not restored[entry]then restored[entry]=true;pcall(hookfunction,entry.Target,entry.Original)end end
+        if callWrapper and type(getrawmetatable)=='function'then
+            local ok,mt=pcall(getrawmetatable,game)
+            if ok and mt.__namecall==callWrapper then pcall(hookmetamethod,game,'__namecall',callOriginal)end
+        end
+        restoreValues();table.clear(hooks)
+    end
+    return O
 end)()
 
 X.FeatureCount = #definitions

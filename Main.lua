@@ -1630,6 +1630,7 @@ SurvivorModule.ModuleRage.CreateUI(Window)
 ExpansionModule.BindAutoParry(SurvivorModule.AutoParry)
 ExpansionModule.CreateUI(Window)
 ExpansionModule.NativeCommits.CreateUI(Window)
+ExpansionModule.NativeOverrides.CreateUI(Window)
 
 Liquidation.Window = Window
 Liquidation.Library = LiquidationLib

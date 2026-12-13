@@ -405,13 +405,51 @@ end)()
 
 -- FOV SYSTEM --
 
-local function ApplyFOV()
-    local camera = Liquidation.Camera
-    if camera and Movement.Settings.fovEnabled then
-        Movement.Settings.fovTargetValue = math.max(1, Movement.Settings.fovValue)
-    elseif camera then
-        camera.FieldOfView = 70
+local fovCamera,fovSaved,fovCameraConnection,fovWorldConnection,fovFallback
+local fovBound,fovWriting=false,false
+local FOV_BIND='LiquidationN4CustomFOV'
+local function restoreFOVCamera()
+    if fovCameraConnection then fovCameraConnection:Disconnect();fovCameraConnection=nil end
+    if fovCamera and fovSaved then pcall(function()fovCamera.FieldOfView=fovSaved end)end
+    fovCamera,fovSaved=nil,nil
+end
+local function writeFOV()
+    if fovWriting or not Movement.Settings.fovEnabled or not fovCamera then return end
+    local value=Movement.Settings.fovValue
+    if fovCamera.FieldOfView==value then return end
+    fovWriting=true
+    local ok,err=pcall(function()fovCamera.FieldOfView=value end)
+    fovWriting=false
+    if not ok then warn('[Liquidation FOV] '..tostring(err))end
+end
+local function bindFOVCamera()
+    local camera=workspace.CurrentCamera
+    if camera~=fovCamera then
+        restoreFOVCamera()
+        if camera then
+            fovCamera=camera;fovSaved=camera.FieldOfView
+            fovCameraConnection=camera:GetPropertyChangedSignal('FieldOfView'):Connect(writeFOV)
+        end
     end
+    writeFOV()
+end
+local function stopFOV()
+    if fovBound then pcall(Liquidation.Services.RunService.UnbindFromRenderStep,Liquidation.Services.RunService,FOV_BIND);fovBound=false end
+    if fovFallback then fovFallback:Disconnect();fovFallback=nil end
+    if fovWorldConnection then fovWorldConnection:Disconnect();fovWorldConnection=nil end
+    restoreFOVCamera()
+end
+local function ApplyFOV()
+    if not Movement.Settings.fovEnabled then stopFOV();return end
+    if not fovWorldConnection then
+        fovWorldConnection=workspace:GetPropertyChangedSignal('CurrentCamera'):Connect(bindFOVCamera)
+        local run=Liquidation.Services.RunService
+        pcall(run.UnbindFromRenderStep,run,'NexusFOVUpdater')
+        local ok=pcall(run.BindToRenderStep,run,FOV_BIND,Enum.RenderPriority.Last.Value+200,bindFOVCamera)
+        fovBound=ok
+        if not ok then fovFallback=run.RenderStepped:Connect(bindFOVCamera)end
+    end
+    bindFOVCamera()
 end
 
 function Movement.Init(nxs)
@@ -420,22 +458,7 @@ function Movement.Init(nxs)
     local Tabs = Liquidation.Tabs
     local Options = Liquidation.Options
     
-    Liquidation.Services.Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-        task.wait(0.1)
-        Liquidation.Camera = Liquidation.Services.Workspace.CurrentCamera
-        ApplyFOV()
-    end)
-
-    pcall(function()
-        Liquidation.Services.RunService:UnbindFromRenderStep("NexusFOVUpdater")
-    end)
-    
-    Liquidation.Services.RunService:BindToRenderStep("NexusFOVUpdater", Enum.RenderPriority.Camera.Value + 1, function()
-        if Movement.Settings.fovEnabled and Liquidation.Camera then
-            local targetFOV = math.max(1, Movement.Settings.fovTargetValue or 70)
-            Liquidation.Camera.FieldOfView = targetFOV
-        end
-    end)
+    ApplyFOV()
 
     if Liquidation.IS_DESKTOP then
         local InfiniteLungeToggle = Tabs.Movement:AddToggle("InfiniteLunge", {
@@ -530,15 +553,14 @@ function Movement.Init(nxs)
 
     local FOVSlider = Tabs.Movement:AddSlider("FOVValue", {
         Title = "FOV Value", 
-        Description = "0-120",
+        Description = "30-120",
         Default = 95,
         Min = 0,
         Max = 120,
         Rounding = 0,
         Callback = function(value)
             Liquidation.SafeCallback(function()
-                Movement.Settings.fovValue = value
-                ApplyFOV()
+                Movement.FOV.SetValue(value)
             end)
         end
     })
@@ -667,16 +689,8 @@ function Movement.Cleanup()
     disableFly()
     stopFreeCamera()
     Movement.Settings.fovEnabled = false
-    
-    pcall(function()
-        Liquidation.Services.RunService:UnbindFromRenderStep("NexusFOVUpdater")
-    end)
-    
-    local camera = Liquidation.Camera
-    if camera then
-        camera.FieldOfView = 70
-    end
-    
+    stopFOV()
+
     if Movement.Objects.bodyVelocity then 
         Movement.Objects.bodyVelocity:Destroy()
         Movement.Objects.bodyVelocity = nil 
@@ -707,8 +721,13 @@ Movement.FreeCamera = {
     IsEnabled = function() return Movement.States.FreeCameraEnabled end,
 };
 Movement.FOV = {
-    SetEnabled = function(V) Movement.Settings.fovEnabled = V end,
-    SetValue = function(V) Movement.Settings.fovValue = V end,
+    SetEnabled = function(V) Movement.Settings.fovEnabled = V==true;ApplyFOV()end,
+    SetValue = function(V)
+        local value=tonumber(V)
+        if not value or value~=value or math.abs(value)==math.huge then return end
+        Movement.Settings.fovValue=math.clamp(value,30,120)
+        ApplyFOV()
+    end,
     IsEnabled = function() return Movement.Settings.fovEnabled end,
 };
 

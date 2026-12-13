@@ -1061,99 +1061,42 @@ end)()
 
 local AutoParry = (function()
     local enabled, generation, range = false, 0, 10
-    local players, run, rs = Liquidation.Services.Players, Liquidation.Services.RunService, Liquidation.Services.ReplicatedStorage
+    local players, run = Liquidation.Services.Players, Liquidation.Services.RunService
     local localPlayer = Liquidation.Player
-    local records, connections, pending, contexts, localConnections = {}, {}, {}, {}, {}
+    local records, connections, pending = {}, {}, {}
     local pressed, releaseInput, nextInput = false, nil, 0
-    local keybinds
-    local ids, windupIds = {}, {}
-    local lastDiscover, discoverQueued = -math.huge, false
-    local sight = RaycastParams.new()
-    sight.FilterType, sight.IgnoreWater, sight.RespectCanCollide = Enum.RaycastFilterType.Exclude, true, true
-    local function windupName(name)
-        name=tostring(name):lower():gsub('[%s_%-]','')
-        return name:find('windup',1,true)or name:find('attackhold',1,true)or name:find('holdattack',1,true)or name:find('preattack',1,true)or name:find('attackcharge',1,true)or name:find('chargeattack',1,true)
+    -- User supplied Killer animation IDs. Values are diagnostic names only.
+    local PARRY_ANIMATIONS = {
+        ['84926129581106'] = 'lungehold',
+        ['117042998468241'] = 'lungehold',
+        ['104540716539347'] = 'frenzylungehold',
+        ['79310600168078'] = 'attackfr',
+        ['93902163029544'] = 'lungehold',
+    }
+    local PARRY_ANIMATION_TIME = .01
+    local unknownIds={}
+    local function log(message)
+        print('[AutoParry] '..message)
     end
-    for _,id in ipairs({'110355011987939','139369275981139','117042998468241','133963973694098','113255068724446','74968262036854','118907603246885','78432063483146','129784271201071','122812055447896','138720291317243','106871536134254','109402730355822','111920872708571','105374834496520','137795837089724','121216847022485','113691709436161'})do ids[id]=true end
+    local function note(entry,key,message)
+        entry.Logged=entry.Logged or {}
+        if entry.Logged[key]then return end
+        entry.Logged[key]=true;entry.LastReason=message
+        log('ID '..entry.Id..' | '..message)
+    end
     local function disconnect(list)for _,c in ipairs(list)do Liquidation.safeDisconnect(c)end;table.clear(list)end
     local function root(character)return character and character:FindFirstChild('HumanoidRootPart')end
     local function killer(player,character)
         return character and (character:HasTag('Killer') or player.Team and player.Team.Name:lower():find('killer',1,true))
     end
-    local function attackName(name)
-        name=tostring(name):lower()
-        if name:find('recover',1,true)or name:find('endlag',1,true)or name:find('afterattack',1,true)or name:find('cancel',1,true)or name:find('stun',1,true)then return false end
-        return windupName(name)or name:find('attack',1,true)or name:find('swing',1,true)or name:find('slash',1,true)or name:find('lunge',1,true)or name:find('cleave',1,true)or name:find('stab',1,true)or name:find('melee',1,true)
-    end
-    local function addId(value,windup)
-        if typeof(value)=='Instance'then
-            if value:IsA('AnimationTrack')then value=value.Animation end
-            if value and value:IsA('Animation')then value=value.AnimationId else return end
-        end
-        if type(value)=='string'or type(value)=='number'then
-            local id=tostring(value):match('%d+')
-            if id then ids[id]=true;if windup then windupIds[id]=true end end
-        end
-    end
-    local function learnAnimation(object)
-        if object:IsA('Animation')and attackName(object.Name)then addId(object,windupName(object.Name))end
-    end
-    local function discover()
-        if os.clock()-lastDiscover<.25 or type(getgc)~='function'then return end
-        lastDiscover=os.clock()
-        local ok,objects=pcall(getgc,true);if not ok then ok,objects=pcall(getgc)end;if not ok or type(objects)~='table'then return end
-        local found={}
-        local token=generation
-        for i,object in ipairs(objects)do
-            if not enabled or token~=generation then return end
-            if type(object)=='table'then
-                if rawget(object,'parryEvent')and rawget(object,'tool')and rawget(object,'character')==localPlayer.Character then found[#found+1]=object end
-                local animations,attack=rawget(object,'animations'),rawget(object,'attack')
-                if type(animations)=='table'and rawget(object,'burst')then
-                    for id,on in pairs(animations)do if on==true then addId(id)end end
-                end
-                if type(animations)=='table'and type(attack)=='table'then
-                    for name,id in pairs(animations)do if attackName(name)then addId(id,windupName(name))end end
-                    for _,key in ipairs({'track','holdTrack','carriedTrack'})do
-                        local value=rawget(attack,key)
-                        if type(value)=='string'then addId(rawget(animations,value)or value:match('rbxassetid://%d+'),key=='holdTrack')end
-                    end
-                end
-            end
-            if i%250==0 then task.wait()end
-        end
-        if enabled and token==generation then contexts=found end
-    end
     local function release()
         local f=releaseInput;releaseInput=nil;pressed=false
         if f then pcall(f)end
     end
-    local function invoke()
-        if pressed or os.clock()<nextInput then return false end
+    local function invoke(entry)
+        if pressed or os.clock()<nextInput then note(entry,'busy','Input waiting: previous press / 0.12s debounce');return false end
         local character=localPlayer.Character
-        local hum=character and character:FindFirstChildOfClass('Humanoid')
-        if not hum or hum.Health<=0 then return false end
-        for _,context in ipairs(contexts)do
-            if context.character==character and context.tool and context.tool:IsDescendantOf(character)then
-                local ok,can=pcall(function()return context:CanUse()end)
-                if ok and not can then return false end
-                if ok and can and type(context.Parry)=='function'then
-                    local failed=false
-                    local token=generation
-                    nextInput=os.clock()+.12
-                    task.spawn(function()
-                        if enabled and token==generation and context.character==localPlayer.Character then
-                            local success=pcall(context.Parry,context)
-                            if not success then failed=true;nextInput=0 end
-                        end
-                    end)
-                    if not failed then return true end
-                end
-            end
-        end
-        local tool=character:FindFirstChildOfClass('Tool')
-        if not tool or not(tool.Name:lower():find('parry',1,true)or tool.Name:lower():find('dagger',1,true))then return false end
-        if hum.Health<hum.MaxHealth*.5 then return false end
+        if not character then return false end
         local input=Liquidation.Services.VirtualInputManager
         local camera=workspace.CurrentCamera
         local view=camera and camera.ViewportSize or Vector2.new(640,480)
@@ -1161,88 +1104,111 @@ local AutoParry = (function()
         local mobile=gui and gui:FindFirstChild('Survivor-mob')
         local controls=mobile and mobile:FindFirstChild('Controls')
         local itemButton=controls and controls:FindFirstChild('Gui-mob')
-        local ok=false
+        local ok,err=false,nil
+        local inputMethod='unavailable'
         if itemButton and itemButton:IsA('ImageButton')and mobile.Enabled and itemButton.Visible then
             local point=itemButton.AbsolutePosition+itemButton.AbsoluteSize*.5
             local inset=Vector2.new()
             pcall(function()inset=game:GetService('GuiService'):GetGuiInset()end)
             local screenPoint=point+(mobile.IgnoreGuiInset and Vector2.new()or inset)
             if type(firesignal)=='function'then
-                local failed=false
                 local token=generation
                 local began={UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(point.X,point.Y,0)}
-                task.spawn(function()
-                    if not enabled or token~=generation or localPlayer.Character~=character then return end
-                    local success=pcall(function()
-                        firesignal(itemButton.InputBegan,began)
-                        firesignal(itemButton.MouseButton1Down,screenPoint.X,screenPoint.Y)
-                    end)
-                    if not success then failed=true end
+                inputMethod='mobile button signals'
+                ok,err=pcall(function()
+                    firesignal(itemButton.InputBegan,began)
+                    firesignal(itemButton.MouseButton1Down,screenPoint.X,screenPoint.Y)
                 end)
-                ok=not failed
+                if ok then
+                    releaseInput=function()
+                        if token~=generation or not itemButton.Parent then return end
+                        firesignal(itemButton.InputEnded,began)
+                        firesignal(itemButton.MouseButton1Up,screenPoint.X,screenPoint.Y)
+                        firesignal(itemButton.MouseButton1Click)
+                        firesignal(itemButton.Activated,began,1)
+                    end
+                end
             end
             if not ok and input then
                 releaseInput=function()input:SendMouseButtonEvent(screenPoint.X,screenPoint.Y,0,false,game,0)end
-                ok=pcall(input.SendMouseButtonEvent,input,screenPoint.X,screenPoint.Y,0,true,game,0)
+                inputMethod='mobile button / VirtualInputManager'
+                ok,err=pcall(input.SendMouseButtonEvent,input,screenPoint.X,screenPoint.Y,0,true,game,0)
             end
-        elseif input then
-            -- Send desktop item input away from the open hub and its preview.
-            local point=Vector2.new(math.max(1,view.X-3),math.max(1,view.Y*.5))
-            local key=localPlayer:GetAttribute('kb_item')
-            if type(key)~='string'or key==''then
-                key='MouseButton2'
-                if keybinds and type(keybinds.getRaw)=='function'then local success,value=pcall(keybinds.getRaw,'item');if success and type(value)=='string'then key=value end end
-            end
-            local mouse=key:match('^MouseButton([123])$')
-            if mouse then
-                local button=tonumber(mouse)-1
-                releaseInput=function()input:SendMouseButtonEvent(point.X,point.Y,button,false,game,0)end
-                ok=pcall(input.SendMouseButtonEvent,input,point.X,point.Y,button,true,game,0)
-            else
-                local success,code=pcall(function()return Enum.KeyCode[key]end)
-                if not success or not code then return false end
-                releaseInput=function()input:SendKeyEvent(false,code,false,game)end
-                ok=pcall(input.SendKeyEvent,input,true,code,false,game)
+        else
+            if type(mouse1click)=='function'then
+                inputMethod='LMB / mouse1click'
+                ok,err=pcall(mouse1click)
+            elseif input then
+                local point=Vector2.new(math.max(1,view.X-3),math.max(1,view.Y*.5))
+                releaseInput=function()input:SendMouseButtonEvent(point.X,point.Y,0,false,game,0)end
+                inputMethod='LMB / VirtualInputManager'
+                ok,err=pcall(input.SendMouseButtonEvent,input,point.X,point.Y,0,true,game,0)
             end
         end
         if not ok then release();return false end
+        note(entry,'sent',('Input sent: %s | animation time %.3fs'):format(inputMethod,entry.Track.TimePosition or 0))
         pressed=true;nextInput=os.clock()+.12
         local token=generation
         task.delay(.04,function()if token==generation then release()end end)
         return true
     end
     local function tryAttack(record,track,entry)
-        if not enabled or entry.Fired or not isSurvivorTeam()or not killer(record.Player,record.Character)then return end
+        if not enabled or entry.Fired or os.clock()<entry.NotBefore then return end
+        if not isSurvivorTeam()then note(entry,'role','Skipped: own role is not Survivor');return end
+        if not killer(record.Player,record.Character)then note(entry,'enemyrole','Skipped: target is no longer Killer');return end
         local a,b=root(localPlayer.Character),root(record.Character)
-        if not a or not b then return end
-        local enemyHum=record.Character:FindFirstChildOfClass('Humanoid')
-        if not enemyHum or enemyHum.Health<=0 or not track.IsPlaying then return end
+        if not a or not b then note(entry,'root','Skipped: own or Killer root missing');return end
+        if not track.IsPlaying then note(entry,'stopped','Skipped: animation stopped');return end
+        if (track.TimePosition or 0)<PARRY_ANIMATION_TIME then return end
         local offset=a.Position-b.Position
-        if offset.Magnitude>range then return end
-        sight.FilterDescendantsInstances={localPlayer.Character,record.Character}
-        if offset.Magnitude>.05 and workspace:Raycast(b.Position,offset,sight)then return end
-        if invoke()then entry.Fired=true end
+        if offset.Magnitude>range then note(entry,'range',('Skipped: distance %.1f > range %.1f'):format(offset.Magnitude,range));return end
+        local character=localPlayer.Character
+        local before=character and character:GetAttribute('ParryLands')
+        if invoke(entry)then
+            entry.Fired=true
+            local token=generation
+            task.delay(.5,function()
+                if not enabled or token~=generation or localPlayer.Character~=character then return end
+                local after=character:GetAttribute('ParryLands')
+                if type(before)=='number'and type(after)=='number'and after>before then
+                    note(entry,'result','ParryLands increased after input')
+                else
+                    note(entry,'result','No ParryLands increase observed in 0.5s; input sent, successful parry not confirmed')
+                end
+            end)
+        end
     end
     local function played(record,track)
         if not enabled or not track or not killer(record.Player,record.Character)then return end
         local animation=track.Animation
         local id=animation and tostring(animation.AnimationId):match('%d+')
-        local name=animation and animation.Name or track.Name
-        if not(id and ids[id])and not attackName(name)and not attackName(track.Name)then return end
-        local windup=id and windupIds[id]or windupName(name)or windupName(track.Name)
-        local duration=tonumber(track.Length)or 0
+        if not id then return end
+        if not PARRY_ANIMATIONS[id]then
+            if not unknownIds[id]then
+                unknownIds[id]=true
+                log('Killer animation ID '..id..' | name '..tostring(animation and animation.Name or track.Name)..' | ignored: not in AutoParry table')
+            end
+            return
+        end
+        if pending[track]then return end
+        log('Detected ID '..id..' | '..PARRY_ANIMATIONS[id]..(' | time %.3fs'):format(track.TimePosition or 0))
+        local position=tonumber(track.TimePosition)or 0
+        if position>.15 then log('ID '..id..' | skipped: detected late (>0.15s)');return end
         local speed=math.max(math.abs(tonumber(track.Speed)or 1),.05)
-        local window=duration>0 and math.clamp((duration-(track.TimePosition or 0))/speed,.08,windup and 1.2 or .65)or (windup and 1.2 or .65)
-        local entry={Record=record,At=os.clock(),Deadline=os.clock()+window,Fired=false}
+        local delay=math.max(0,(PARRY_ANIMATION_TIME-position)/speed)
+        local now=os.clock()
+        local entry={Record=record,Id=id,Track=track,At=now,NotBefore=now+delay,Deadline=now+delay+.12,Fired=false}
         pending[track]=entry
-        tryAttack(record,track,entry)
+        local token=generation
+        task.delay(delay,function()
+            if enabled and token==generation and pending[track]==entry then tryAttack(record,track,entry)end
+        end)
     end
     local function bindCharacter(record,character)
         disconnect(record.CharacterConnections)
         for track,entry in pairs(pending)do if entry.Record==record then pending[track]=nil end end
         record.Character=character;record.Animators={}
         local function attach(object)
-            learnAnimation(object)
             if not object:IsA('Animator')or record.Animators[object]then return end
             record.Animators[object]=true
             table.insert(record.CharacterConnections,object.AnimationPlayed:Connect(function(track)played(record,track)end))
@@ -1265,51 +1231,31 @@ local AutoParry = (function()
         if player.Character then bindCharacter(record,player.Character)end
     end
     local function Disable()
+        if enabled then log('Disabled')end
         enabled=false;generation+=1;Liquidation.States.AutoParryEnabled=false
-        release();disconnect(connections);disconnect(localConnections)
+        release();disconnect(connections)
         for player in pairs(records)do remove(player)end
-        table.clear(pending);table.clear(contexts)
+        table.clear(pending)
     end
     local function Enable()
         if enabled then return true end
-        enabled=true;generation+=1;nextInput=0;lastDiscover=-math.huge;Liquidation.States.AutoParryEnabled=true
+        table.clear(unknownIds)
+        log(('Enabled | trigger 0.01s | range %.1f'):format(range))
+        enabled=true;generation+=1;nextInput=0;Liquidation.States.AutoParryEnabled=true
         table.insert(connections,players.PlayerAdded:Connect(add));table.insert(connections,players.PlayerRemoving:Connect(remove))
-        table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();disconnect(localConnections);table.clear(pending);table.clear(contexts)end))
+        table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();table.clear(pending)end))
         for _,player in ipairs(players:GetPlayers())do add(player)end
         table.insert(connections,run.Heartbeat:Connect(function()
             local now=os.clock()
             for track,entry in pairs(pending)do
-                if entry.Fired or not track.IsPlaying or now>entry.Deadline or entry.Record.Character~=entry.Record.Player.Character then pending[track]=nil
+                if entry.Fired then pending[track]=nil
+                elseif not track.IsPlaying or now>entry.Deadline or entry.Record.Character~=entry.Record.Player.Character then
+                    local reason=not track.IsPlaying and 'animation stopped' or entry.Record.Character~=entry.Record.Player.Character and 'Killer character replaced' or 'trigger window expired'
+                    note(entry,'expired','Not triggered: '..reason..'; last reason: '..(entry.LastReason or 'animation has not reached 0.01s'))
+                    pending[track]=nil
                 else tryAttack(entry.Record,track,entry)end
             end
         end))
-        local token=generation
-        local function queueDiscover(object)
-            if not object:IsA('Tool')or discoverQueued then return end
-            discoverQueued=true
-            task.defer(function()
-                discoverQueued=false
-                if enabled and token==generation then pcall(discover)end
-            end)
-        end
-        local function bindLocal(character)
-            disconnect(localConnections)
-            table.insert(localConnections,character.ChildAdded:Connect(queueDiscover))
-        end
-        table.insert(connections,localPlayer.CharacterAdded:Connect(bindLocal))
-        if localPlayer.Character then bindLocal(localPlayer.Character)end
-        table.insert(connections,rs.DescendantAdded:Connect(learnAnimation))
-        task.spawn(function()
-            local killers=rs:FindFirstChild('Killers')
-            if killers then for _,object in ipairs(killers:GetDescendants())do learnAnimation(object)end end
-            local folder=rs:FindFirstChild('Modules');folder=folder and folder:FindFirstChild('Survivors')
-            local module=folder and folder:FindFirstChild('KeybindsConfig')
-            if module then task.spawn(function()
-                local ok,value=pcall(require,module)
-                if enabled and token==generation and ok and type(value)=='table'then keybinds=value end
-            end)end
-            while enabled and token==generation do pcall(discover);task.wait(1.5)end
-        end)
         return true
     end
     return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,SetRange=function(value)local n=tonumber(value);if n and n==n then range=math.clamp(n,0,20)end end,GetRange=function()return range end}

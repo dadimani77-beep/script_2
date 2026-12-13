@@ -5,7 +5,7 @@ local UIEnvironment = setmetatable({}, {__index = getfenv()})
 local NativeUI = (function()
 local runtimeEnv=getgenv and getgenv()or _G
 if runtimeEnv.LiquidationN4UI then pcall(runtimeEnv.LiquidationN4UI.Destroy)end
-local GUI_VERSION = 'v0.10'
+local GUI_VERSION = 'v0.15'
 local SHOW_LOGO_ON_PC = false
 
 return {Exports={"userInputService","TweenService","Players","RunService","ReplicatedStorage","Workspace","StarterGui","GuiService","LocalPlayer","PlayerGui","GetGuiParent","GuiParent","IsMobileDevice","IS_MOBILE","SHOW_RESTORE_BUTTON","NexusUI","ScriptUnloaded","ScriptConnections","UnloadCallbacks","GuiConnections","TrackGuiConnection","TrackScriptConnection","RegisterUnloadCallback","PRIME_TIER","IS_PREMIUM_USER","Clamp","MAIN_WINDOW_TRANSPARENCY","GUI_BUTTON_TRANSPARENCY","GUI_PANEL_TRANSPARENCY","GUI_OVERLAY_TRANSPARENCY","GUI_DISABLED_TRANSPARENCY","ACCENT","COLOR_WINDOW","COLOR_TOPBAR","COLOR_GROUP","COLOR_CONTROL","COLOR_BORDER","COLOR_TEXT","COLOR_TEXT_DIM","COLOR_ON_ACCENT","ApplyButtonStyle","CreateClickButton","ConnectClick","windowSize","Window","Tabs","currentCloseKey","waitingForKey","SettingsSection","keybindRow","keybindRowCorner","keybindTitle","keybindHint","keybindBadge","keybindBadgeCorner","keybindBadgeStroke","keybindBadgeLabel","UpdateKeybindBadge","SetGUIKey","BeginKeyBinding"},Init=function()
@@ -236,6 +236,7 @@ local cursorOwned,cursorPrevious,cursorFocused=false,true,true
 local mouseOwned,savedMouseBehavior,savedMouseIcon=false,nil,nil
 local mouseSyncing=false
 local matchMouse=false
+local mouseTransitionUntil=0
 local mouseModal=make('TextButton',gui,{Name='MouseUnlock',Position=UDim2.fromOffset(0,0),Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,Text='',Modal=true,Active=false,Selectable=false,Visible=false,ZIndex=0})
 local cursorPoint
 local cursorAngle=0
@@ -248,18 +249,27 @@ end
 local function releaseMouse()
     if not mouseOwned then mouseModal.Visible=false;return end
     mouseOwned=false;mouseModal.Visible=false;releaseCursor()
-    if matchMouse then UIS.MouseBehavior=savedMouseBehavior;UIS.MouseIconEnabled=false else UIS.MouseIconEnabled=savedMouseIcon end
+    if matchMouse then UIS.MouseBehavior=savedMouseBehavior==Enum.MouseBehavior.Default and Enum.MouseBehavior.LockCenter or savedMouseBehavior;UIS.MouseIconEnabled=false else UIS.MouseIconEnabled=savedMouseIcon end
 end
 local function updateMatchMouse()
     local team=player.Team
     local name=team and team.Name:lower()or ''
-    matchMouse=name=='killer'or name=='killers'or name=='survivor'or name=='survivors'
+    local inMatch=name=='killer'or name=='killers'or name=='survivor'or name=='survivors'
+    if inMatch and not matchMouse then
+        mouseTransitionUntil=os.clock()+1.25
+        releaseMouse()
+    end
+    matchMouse=inMatch
 end
 connect(player:GetPropertyChangedSignal('Team'),updateMatchMouse)
+connect(player.CharacterAdded,function()
+    mouseTransitionUntil=os.clock()+1.25
+    releaseMouse()
+end)
 updateMatchMouse()
 local function syncMouse()
     if mouseSyncing then return end
-    local wanted=desktop and matchMouse and alive and not ScriptUnloaded and gui.Enabled and window.Visible and cursorFocused
+    local wanted=desktop and matchMouse and os.clock()>=mouseTransitionUntil and alive and not ScriptUnloaded and gui.Enabled and window.Visible and cursorFocused
     if not wanted then releaseMouse();return end
     mouseSyncing=true
     if not mouseOwned then
@@ -669,11 +679,11 @@ local function rule(parent,y,w)frame(parent,20,y,w-40,1,Color3.fromRGB(43,47,43)
 local function toggle(parent,id,title,y,default)
     local row=make('TextButton',parent,{Position=UDim2.fromOffset(0,y),Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,Text='',AutoButtonColor=false})
     controlTitle(row,title,20,0,190,48,13)
-    local track=frame(row,0,16,42,16,Color3.fromRGB(50,52,52));track.Name="ToggleTrack";track.AnchorPoint=Vector2.new(1,0);track.Position=UDim2.new(1,-19,0,16);track.BackgroundTransparency=.12;corner(track,22)
-    local knob=frame(track,2,2,12,12,Color3.fromRGB(83,86,85));knob.Name="ToggleKnob";make("UICorner",knob,{CornerRadius=UDim.new(1,0)})
+    local track=frame(row,0,15,18,18,Color3.fromRGB(65,68,67));track.Name="ToggleTrack";track.AnchorPoint=Vector2.new(1,0);track.Position=UDim2.new(1,-19,0,15);track.BackgroundTransparency=0;corner(track,1);stroke(track,Color3.fromRGB(89,94,91),.35)
+    local knob=frame(track,2,2,12,12,Color3.fromRGB(83,86,85));knob.Name="ToggleKnob";knob.Visible=false
     local function set(value)
         state[id]=value==true
-        tween(track,{BackgroundColor3=state[id]and Color3.fromRGB(66,69,68)or Color3.fromRGB(50,52,52)})
+        tween(track,{BackgroundColor3=state[id]and Color3.fromRGB(76,179,112)or Color3.fromRGB(65,68,67)})
         tween(knob,{Position=UDim2.fromOffset(state[id]and 28 or 2,2),BackgroundColor3=state[id]and Color3.fromRGB(220,223,221)or Color3.fromRGB(83,86,85)})
         if controlChanged then controlChanged(id,state[id])end
     end
@@ -891,6 +901,23 @@ function Window:AddTab(data)
         make('UIPadding',column,{PaddingBottom=UDim.new(0,12),PaddingRight=UDim.new(0,2)})
         object.Columns[i]=column
     end
+    object.Subtabs={};object.SubtabSections={}
+    local useSubtabs=name~='Settings'and name~='Configs'
+    local subnav
+    if useSubtabs then
+        subnav=make('ScrollingFrame',page,{Name='SubtabNavigation',Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,0,0,34),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=2,AutomaticCanvasSize=Enum.AutomaticSize.X,CanvasSize=UDim2.new()})
+        make('UIListLayout',subnav,{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+        for i,column in ipairs(object.Columns)do column.Position=UDim2.new(i==1 and 0 or .5,i==1 and 0 or 6,0,40);column.Size=UDim2.new(.5,-6,1,-40)end
+    end
+    function object:SelectSubtab(title)
+        if not self.Subtabs[title]then return false end
+        self.SelectedSubtab=title
+        for key,b in pairs(self.Subtabs)do
+            tween(b,{BackgroundColor3=key==title and Color3.fromRGB(42,49,44)or Color3.fromRGB(27,28,28),TextColor3=key==title and textColor or muted})
+        end
+        for _,section in ipairs(self.SubtabSections)do section.Frame.Visible=section.Subtab==title end
+        return true
+    end
     function object:AddSection(title,column)
         self.SectionCount+=1
         local side=column=='Right'and 2 or column=='Left'and 1 or self.SectionCount%2==1 and 1 or 2
@@ -900,6 +927,17 @@ function Window:AddTab(data)
         make('UIListLayout',content,{SortOrder=Enum.SortOrder.LayoutOrder})
         make('UIPadding',content,{PaddingBottom=UDim.new(0,8)})
         local section={Frame=panel,Content=content}
+        if useSubtabs then
+            title=title~=''and title or 'General'
+            section.Subtab=title;self.SubtabSections[#self.SubtabSections+1]=section
+            if not self.Subtabs[title]then
+                local b=button(subnav,title,0,0,math.clamp(#title*7+24,80,224),28)
+                b.Name='Subtab_'..title;b.TextSize=11;b.Font=Enum.Font.RobotoMono
+                self.Subtabs[title]=b
+                connect(b.Activated,function()self:SelectSubtab(title)end)
+            end
+            self:SelectSubtab(self.SelectedSubtab or title)
+        end
         self.ActiveSection=section;return section
     end
     function object:SetActiveSection(section)if section and section.Content then self.ActiveSection=section;return true end;return false end
@@ -971,7 +1009,8 @@ local function configTextColor()return COLOR_TEXT end
 local function configDimColor()return COLOR_TEXT_DIM end
 local function configStroke(object,transparency,callback)return stroke(object,callback and callback()or COLOR_BORDER,transparency)end
 Tabs={}
-for _,name in ipairs({'Survivor','Killer','Rage','Movement','Items','Butcher','Fun','Visual'})do Tabs[name]=Window:AddTab({Title=name})end
+for _,name in ipairs({'Survivor','Killer','Rage','Movement','Items','Fun','Visual'})do Tabs[name]=Window:AddTab({Title=name})end
+Tabs.Butcher=Tabs.Killer
 Tabs.Configs=Window:AddTab({Title='Configs'})
 Tabs.Settings=Window:AddTab({Title='Settings'})
 Window:SelectTab(1)
@@ -2035,7 +2074,7 @@ function Library:CreateColorPicker(row, config, nativeTab, id)
 end
 
 local function groupAdapter(native, tabName, data)
-    local section = native:AddSection(data.Name or "Features", data.Column)
+    local section = native:AddSection(data.Subtab or data.Name or "Features", data.Column)
     local group = {}
     local function selectSection() native:SetActiveSection(section) end
     local function newId(name) return idFor(tabName, data.Name or "Features", name) end
@@ -2160,7 +2199,12 @@ function Library:CreateWindow(config)
         if Library.Tabs[name] then return Library.Tabs[name] end
         local native = UIEnvironment.Tabs[name] or nativeWindow:AddTab({Title = name})
         local tab = {Native = native}
-        function tab:CreateGroup(group) return groupAdapter(native, name, group) end
+        function tab:CreateGroup(group)
+            if name=='Butcher'then
+                group=table.clone(group);group.Subtab='Butcher / '..(group.Name or 'Features')
+            end
+            return groupAdapter(native, name, group)
+        end
         Library.Tabs[name] = tab
         return tab
     end
