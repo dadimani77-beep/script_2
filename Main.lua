@@ -1636,6 +1636,7 @@ Window:CreateESPPreview(ESPTab,{GetSettings=function()return VisualModule.Advanc
 SurvivorModule.Advanced.CreateUI(Window)
 SurvivorModule.ModuleRage.CreateUI(Window)
 ExpansionModule.CreateUI(Window)
+ExpansionModule.NativeCommits.CreateUI(Window)
 
 Liquidation.Window = Window
 Liquidation.Library = LiquidationLib

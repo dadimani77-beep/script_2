@@ -759,6 +759,7 @@ end})
 end
 function X.Cleanup()
 if destroyed then return end
+if X.NativeCommits then X.NativeCommits.Cleanup()end
 stopOwned()
 destroyed = true; scanGeneration += 1
 clearKillers()
@@ -769,6 +770,198 @@ for _, group in pairs(contexts) do table.clear(group) end
 table.clear(cache); table.clear(X.Flags)
 if banner then banner:Destroy() end
 end
+X.NativeCommits=(function()
+    local N={Flags={},PreviewStep='Current charge'}
+    local hooks,shooters={},{}
+    local seen=setmetatable({},{__mode='k'})
+    local disposed,scanning,epoch=false,false,0
+    local nextScan,elapsed=0,0
+    local screen,text,statusLabel
+    local status='Enable a feature to inspect its controller.'
+    local function report(value)
+        if status==value then return end
+        status=value
+        if statusLabel then statusLabel:SetDesc(value)end
+    end
+    local function values(fn)
+        local getter=getupvalues or debug and debug.getupvalues
+        if type(getter)~='function'then return end
+        local ok,result=pcall(getter,fn)
+        if ok and type(result)=='table'then return result end
+    end
+    local function named(fn)
+        if debug and type(debug.info)=='function'then local ok,name=pcall(debug.info,fn,'n');if ok and name and name~=''then return name end end
+        local getter=getinfo or debug and debug.getinfo
+        if type(getter)=='function'then local ok,result=pcall(getter,fn);if ok and type(result)=='table'then return result.name end end
+    end
+    local function scriptName(fn)
+        if type(getfenv)~='function'then return end
+        local ok,environment=pcall(getfenv,fn)
+        local object=ok and type(environment)=='table'and environment.script
+        if typeof(object)=='Instance'and object:IsA('ModuleScript')then return object.Name end
+    end
+    local function readShot(fn,now,requestedStep)
+        local u=values(fn)
+        if not u then return end
+        local tuning,started,item=u[3],u[4],u[5]
+        if type(tuning)~='table'or type(tuning.STEPS)~='table'or type(tuning.stepFor)~='function'or not finite(started)then return end
+        if typeof(item)~='Instance'or not item.Parent then return end
+        local c=player.Character
+        if not c or not item:IsDescendantOf(c)then return end
+        local roll=item:GetAttribute('tofRoll')
+        local shots=item:GetAttribute('shots')
+        if shots==nil then shots=1 end
+        if not finite(shots)then return end
+        local ok,step=pcall(tuning.stepFor,math.max(0,now-started))
+        if not ok then return end
+        step=requestedStep or step
+        local config=tuning.STEPS[step]
+        if type(config)~='table'then return end
+        local threshold=shots>0 and config.jam or config.empty
+        if not finite(threshold)then return end
+        local known=finite(roll)and roll>=0 and roll<=1
+        return {Item=item,Step=step,Roll=roll,Shots=shots,Threshold=threshold,Known=known,
+            Jam=known and roll<threshold,Outcome=not known and 'UNKNOWN'or roll<threshold and 'JAM'or shots<=0 and 'EMPTY'or 'SHOT'}
+    end
+    local function bindShoot(fn)
+        if hooks[fn]then return end
+        local entry={Function=fn}
+        local function guard(...)
+            if not disposed and N.Flags.JamGuard then
+                local now=select(1,...)
+                if finite(now)then
+                    local prediction=readShot(entry.Original,now)
+                    if prediction and prediction.Known and prediction.Jam then
+                        report('Blocked a predicted Twist jam before the shot request.')
+                        return false
+                    end
+                end
+            end
+            return entry.Original(...)
+        end
+        local ok,original=pcall(hookfunction,fn,guard)
+        if not ok or type(original)~='function'then return end
+        entry.Original=original;hooks[fn]=entry;seen[fn]=true;seen[original]=true;shooters[#shooters+1]=entry
+    end
+    local sent=setmetatable({},{__mode='k'})
+    local function bindBreak(fn)
+        if hooks[fn]then return end
+        local entry={Function=fn}
+        local function commit(kind,target,id,character,...)
+            if not disposed and N.Flags.FastBreak and kind=='generator'and id~=nil and character==player.Character then
+                local u=values(entry.Original)
+                local validate,controller,state,mother=u and u[1],u and u[4],u and u[5],u and u[2]
+                local activeCharacter=u and u[7]
+                if type(validate)=='function'and type(controller)=='table'and type(controller.isActionToken)=='function'and type(state)=='table'and activeCharacter==character and typeof(mother)=='Instance'and typeof(target)=='Instance'and target.Parent then
+                    local validOk,current=pcall(validate,kind,id,character)
+                    if validOk and current then
+                        local before=state.actionToken
+                        local token=epoch
+                        task.defer(function()
+                            if disposed or token~=epoch or not N.Flags.FastBreak or player.Character~=character or not target.Parent then return end
+                            if not finite(before)or state.actionToken~=before+1 or not state.isBreaking or mother:GetAttribute('InteractionAnswered')~=id then return end
+                            local ok,valid=pcall(validate,kind,id,character)
+                            if not ok or not valid or not controller.isActionToken(state.actionToken)then return end
+                            if sent[character]==id then return end
+                            local remotes=rs:FindFirstChild('Remotes');local generators=remotes and remotes:FindFirstChild('Generator')
+                            local marker=generators and generators:FindFirstChild('BreakGenMarker')
+                            if not marker or not marker:IsA('RemoteEvent')then return end
+                            sent[character]=id
+                            local success=pcall(marker.FireServer,marker,target,id,character,'Break')
+                            if success then report('Early generator Break marker sent; server acceptance is not confirmed.')
+                            else sent[character]=nil;report('Could not send generator commit.')end
+                        end)
+                    end
+                end
+            end
+            return entry.Original(kind,target,id,character,...)
+        end
+        local ok,original=pcall(hookfunction,fn,commit)
+        if ok and type(original)=='function'then entry.Original=original;hooks[fn]=entry;seen[fn]=true;seen[original]=true end
+    end
+    local function scan()
+        if scanning or disposed then return end
+        if type(getgc)~='function'or type(hookfunction)~='function'then report('This executor lacks the required function hooks.');return end
+        local getter=getupvalues or debug and debug.getupvalues
+        if type(getter)~='function'then report('This executor cannot inspect the loaded controllers.');return end
+        scanning=true
+        local token=epoch
+        local ok,objects=pcall(getgc,true)
+        if not ok then ok,objects=pcall(getgc)end
+        if ok and type(objects)=='table'then
+            for i,fn in ipairs(objects)do
+                if disposed or token~=epoch then break end
+                if type(fn)=='function'and not seen[fn]then
+                    local name=named(fn)
+                    if name=='shootNow'and (N.Flags.Preview or N.Flags.JamGuard)and scriptName(fn)=='TwistoffateClient'then
+                        local u=values(fn)
+                        if u and type(u[3])=='table'and type(u[3].STEPS)=='table'and typeof(u[5])=='Instance'then bindShoot(fn)end
+                    elseif name=='handleBreak'and N.Flags.FastBreak and scriptName(fn)=='KillerActionController'then bindBreak(fn)end
+                end
+                if i%200==0 then task.wait()end
+            end
+        end
+        scanning=false
+    end
+    local function hidePreview()if screen then screen.Enabled=false end end
+    local function updatePreview()
+        if not N.Flags.Preview then hidePreview();return end
+        local now=tick()
+        local prediction,source
+        for i=#shooters,1,-1 do
+            local entry=shooters[i]
+            local current=readShot(entry.Original,now)
+            if current then prediction,source=current,entry.Original;break end
+        end
+        if not prediction then hidePreview();return end
+        local requested=tonumber(N.PreviewStep:match('%d+'))
+        if requested then prediction=readShot(source,now,requested)or prediction end
+        if not screen then
+            screen=Instance.new('ScreenGui');screen.Name='LiquidationTwistPreview';screen.ResetOnSpawn=false;screen.DisplayOrder=45
+            screen.Parent=player:FindFirstChildOfClass('PlayerGui')
+            text=Instance.new('TextLabel');text.Name='Outcome';text.AnchorPoint=Vector2.new(.5,1)
+            text.Position=UDim2.new(.5,0,1,-100);text.Size=UDim2.fromOffset(302,66)
+            text.BackgroundColor3=Color3.fromRGB(21,21,21);text.BackgroundTransparency=.12;text.BorderSizePixel=0
+            text.Font=Enum.Font.RobotoMono;text.TextSize=12;text.TextColor3=Color3.fromRGB(217,222,219);text.TextWrapped=true;text.Parent=screen
+            local stroke=Instance.new('UIStroke');stroke.Color=Color3.fromRGB(58,60,59);stroke.Parent=text
+        end
+        screen.Enabled=true
+        local stages={}
+        for i=1,3 do local shot=readShot(source,now,i);stages[i]=i..': '..(shot and shot.Outcome or 'UNKNOWN')end
+        local message=string.format('Twist | Step %d | %s\nRoll %s | Shots %s\n%s',prediction.Step,prediction.Outcome,
+            prediction.Known and string.format('%.4f',prediction.Roll)or '?',tostring(prediction.Shots),table.concat(stages,'  '))
+        if text.Text~=message then text.Text=message end
+    end
+    function N.Set(key,on)
+        N.Flags[key]=on==true;epoch+=1;nextScan=0
+        if not on and key=='Preview'then hidePreview()end
+        if on then task.spawn(scan)end
+    end
+    local heartbeat=run.Heartbeat:Connect(function(dt)
+        if disposed or not (N.Flags.FastBreak or N.Flags.JamGuard or N.Flags.Preview)then return end
+        elapsed+=dt;if elapsed<.1 then return end;elapsed=0
+        if os.clock()>=nextScan then nextScan=os.clock()+2;task.spawn(scan)end
+        updatePreview()
+    end)
+    function N.CreateUI(window)
+        local killer=window:CreateTab({Name='Killer'}):CreateGroup({Name='Generator Commit',Column='Right'})
+        killer:CreateToggle({Name='Fast Generator Break Commit',Default=false,Description='Sends an early Break marker for the active generator action.',Callback=function(on)N.Set('FastBreak',on)end})
+        local twist=window:CreateTab({Name='Items'}):CreateGroup({Name='Twist Outcome',Column='Right'})
+        twist:CreateToggle({Name='Twist Outcome Preview',Default=false,Callback=function(on)N.Set('Preview',on)end})
+        twist:CreateCombobox({Name='Preview Charge Step',Options={'Current charge','Step 1','Step 2','Step 3'},Default='Current charge',Callback=function(value)N.PreviewStep=value or 'Current charge'end})
+        twist:CreateToggle({Name='Twist Jam Guard',Default=false,Description='Blocks a predicted jam before shootNow sends the request.',Callback=function(on)N.Set('JamGuard',on)end})
+        statusLabel=twist:CreateLabel({Text=status})
+    end
+    function N.Cleanup()
+        if disposed then return end
+        disposed=true;epoch+=1;heartbeat:Disconnect()
+        if screen then screen:Destroy();screen=nil end
+        for fn,entry in pairs(hooks)do pcall(hookfunction,fn,entry.Original)end
+        table.clear(hooks);table.clear(seen);table.clear(shooters);table.clear(N.Flags)
+    end
+    return N
+end)()
+
 X.FeatureCount = #definitions
 return X
 
