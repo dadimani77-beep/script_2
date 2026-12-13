@@ -914,22 +914,33 @@ X.NativeCommits=(function()
             if current then prediction,source=current,entry.Original;break end
         end
         if not prediction then hidePreview();return end
+        local playerGui=player:FindFirstChildOfClass('PlayerGui')
+        local crosshairGui=playerGui and playerGui:FindFirstChild('TofCrosshair')
+        local crosshair=crosshairGui and crosshairGui:FindFirstChild('Crosshair')
+        if not crosshair or not crosshairGui.Enabled or not crosshair.Visible then hidePreview();return end
         local requested=tonumber(N.PreviewStep:match('%d+'))
         if requested then prediction=readShot(source,now,requested)or prediction end
         if not screen then
             screen=Instance.new('ScreenGui');screen.Name='LiquidationTwistPreview';screen.ResetOnSpawn=false;screen.DisplayOrder=45
             screen.Parent=player:FindFirstChildOfClass('PlayerGui')
-            text=Instance.new('TextLabel');text.Name='Outcome';text.AnchorPoint=Vector2.new(.5,1)
-            text.Position=UDim2.new(.5,0,1,-100);text.Size=UDim2.fromOffset(302,66)
-            text.BackgroundColor3=Color3.fromRGB(21,21,21);text.BackgroundTransparency=.12;text.BorderSizePixel=0
-            text.Font=Enum.Font.RobotoMono;text.TextSize=12;text.TextColor3=Color3.fromRGB(217,222,219);text.TextWrapped=true;text.Parent=screen
-            local stroke=Instance.new('UIStroke');stroke.Color=Color3.fromRGB(58,60,59);stroke.Parent=text
+            screen.IgnoreGuiInset=true
+            text=Instance.new('TextLabel');text.Name='Outcome';text.AnchorPoint=Vector2.new(0,.5)
+            text.Size=UDim2.fromOffset(188,30)
+            text.BackgroundTransparency=1;text.BorderSizePixel=0
+            text.Font=Enum.Font.RobotoMono;text.TextSize=11;text.TextColor3=Color3.fromRGB(217,222,219)
+            text.TextXAlignment=Enum.TextXAlignment.Left;text.TextWrapped=false
+            text.TextStrokeColor3=Color3.new(0,0,0);text.TextStrokeTransparency=.35;text.Parent=screen
         end
         screen.Enabled=true
+        local camera=workspace.CurrentCamera
+        local view=camera and camera.ViewportSize or Vector2.new(1280,720)
+        local center=crosshair.AbsolutePosition+crosshair.AbsoluteSize*.5
+        local scale=crosshair:FindFirstChildOfClass('UIScale')
+        local offset=math.max(32,38*(scale and scale.Scale or 1))
+        text.Position=UDim2.fromOffset(math.clamp(center.X+offset,4,math.max(4,view.X-192)),math.clamp(center.Y,18,math.max(18,view.Y-18)))
         local stages={}
         for i=1,3 do local shot=readShot(source,now,i);stages[i]=i..': '..(shot and shot.Outcome or 'UNKNOWN')end
-        local message=string.format('Twist | Step %d | %s\nRoll %s | Shots %s\n%s',prediction.Step,prediction.Outcome,
-            prediction.Known and string.format('%.4f',prediction.Roll)or '?',tostring(prediction.Shots),table.concat(stages,'  '))
+        local message=string.format('Step %d | %s\n%s',prediction.Step,prediction.Outcome,table.concat(stages,'  '))
         if text.Text~=message then text.Text=message end
     end
     function N.Set(key,on)
