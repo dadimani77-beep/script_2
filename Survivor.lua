@@ -1094,7 +1094,7 @@ local AutoParry = (function()
     local function killer(player,character)
         return character and (character:HasTag('Killer') or player.Team and player.Team.Name:lower():find('killer',1,true))
     end
-    local pressed, releaseInput = false, nil
+    local pressed, releaseInput, inputAttempt = false, nil, nil
     local function release()
         local callback = releaseInput
         releaseInput, pressed = nil, false
@@ -1105,26 +1105,31 @@ local AutoParry = (function()
         local input = Liquidation.Services.UserInputService
         if input and input:GetFocusedTextBox() then return false end
         local ok, err, method
-        if type(mouse2click)=='function' then
-            method='RMB / mouse2click'
-            ok,err=pcall(mouse2click)
-        elseif type(mouse2press)=='function' and type(mouse2release)=='function' then
-            method='RMB / mouse2press'
-            releaseInput=mouse2release
-            ok,err=pcall(mouse2press)
-        else
-            local virtual=Liquidation.Services.VirtualInputManager
-            if not virtual or not input then note(entry,'unavailable','RMB input unavailable');return false end
+        local virtual=Liquidation.Services.VirtualInputManager
+        inputAttempt=entry
+        entry.InputObserved=false
+        pressed=true
+        if virtual and input then
             local point=input:GetMouseLocation()
             method='RMB / VirtualInputManager'
             releaseInput=function()virtual:SendMouseButtonEvent(point.X,point.Y,1,false,game,0)end
-            ok,err=pcall(virtual.SendMouseButtonEvent,virtual,point.X,point.Y,1,true,game,0)
+            ok,err=pcall(function()virtual:SendMouseButtonEvent(point.X,point.Y,1,true,game,0)end)
+            if not ok then release();pressed=true end
         end
-        if not ok then release();note(entry,'error','RMB input failed: '..tostring(err));return false end
-        pressed=true
+        if not ok and type(mouse2press)=='function' and type(mouse2release)=='function' then
+            method='RMB / mouse2press'
+            releaseInput=mouse2release
+            ok,err=pcall(mouse2press)
+        end
+        if not ok then release();inputAttempt=nil;note(entry,'error','RMB input failed: '..tostring(err or 'press/release input unavailable'));return false end
         local token=generation
         task.delay(.04,function()if token==generation then release()end end)
-        note(entry,'sent',('Input sent: %s | animation time %.3fs'):format(method,entry.Track.TimePosition or 0))
+        task.delay(.12,function()
+            if not enabled or generation~=token then return end
+            if not entry.InputObserved then note(entry,'input_missing','RMB was dispatched but no InputBegan was observed')end
+            if inputAttempt==entry then inputAttempt=nil end
+        end)
+        note(entry,'sent',('RMB press dispatched: %s | animation time %.3fs'):format(method,entry.Track.TimePosition or 0))
         return true
     end
 
@@ -1138,14 +1143,14 @@ local AutoParry = (function()
         local offset=a.Position-b.Position
         if offset.Magnitude>range then note(entry,'range',('Skipped: distance %.1f > range %.1f'):format(offset.Magnitude,range));return end
         local character=localPlayer.Character
-        local before=character and character:GetAttribute('ParryLands')
+        local before=tonumber(character and character:GetAttribute('ParryLands'))or 0
         if invoke(entry)then
             entry.Fired=true
             local token=generation
             task.delay(.5,function()
                 if not enabled or token~=generation or localPlayer.Character~=character then return end
-                local after=character:GetAttribute('ParryLands')
-                if type(before)=='number'and type(after)=='number'and after>before then
+                local after=tonumber(character:GetAttribute('ParryLands'))or 0
+                if after>before then
                     note(entry,'result','ParryLands increased after input')
                 else
                     note(entry,'result','No ParryLands increase observed in 0.5s; input sent, successful parry not confirmed')
@@ -1203,7 +1208,7 @@ local AutoParry = (function()
     local function Disable()
         if enabled then log('Disabled')end
         enabled=false;generation+=1;Liquidation.States.AutoParryEnabled=false
-        release();disconnect(connections)
+        release();inputAttempt=nil;disconnect(connections)
         for player in pairs(records)do remove(player)end
         table.clear(pending)
     end
@@ -1212,8 +1217,18 @@ local AutoParry = (function()
         table.clear(unknownIds)
         log(('Enabled | trigger on animation detection | range %.1f'):format(range))
         enabled=true;generation+=1;Liquidation.States.AutoParryEnabled=true
+        local input=Liquidation.Services.UserInputService
+        if input then
+            table.insert(connections,input.InputBegan:Connect(function(event,processed)
+                local entry=inputAttempt
+                if entry and event.UserInputType==Enum.UserInputType.MouseButton2 then
+                    entry.InputObserved=true
+                    note(entry,'input_observed','RMB InputBegan observed | processed='..tostring(processed))
+                end
+            end))
+        end
         table.insert(connections,players.PlayerAdded:Connect(add));table.insert(connections,players.PlayerRemoving:Connect(remove))
-        table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();table.clear(pending)end))
+        table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();inputAttempt=nil;table.clear(pending)end))
         for _,player in ipairs(players:GetPlayers())do add(player)end
         table.insert(connections,run.Heartbeat:Connect(function()
             local now=os.clock()
