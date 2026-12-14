@@ -1094,131 +1094,37 @@ local AutoParry = (function()
     local function killer(player,character)
         return character and (character:HasTag('Killer') or player.Team and player.Team.Name:lower():find('killer',1,true))
     end
-    local nativeContext, nativeModule
-    local nativeHooks = {}
-    local scanning, scanAt, invoking = false, 0, false
-
-    local function capture(context)
-        if not localPlayer.Character or type(context) ~= 'table' or rawget(context, 'character') ~= localPlayer.Character
-            or rawget(context, 'player') ~= localPlayer then return end
-        local tool, event = rawget(context, 'tool'), rawget(context, 'parryEvent')
-        if typeof(tool) ~= 'Instance' or not tool:IsA('Tool') or not tool.Parent
-            or typeof(event) ~= 'Instance' or not event:IsA('RemoteEvent')
-            or type(context.CanUse) ~= 'function' or type(context.Parry) ~= 'function' then return end
-        local previousTool = nativeContext and rawget(nativeContext, 'tool')
-        if not nativeContext or not previousTool or not previousTool.Parent
-            or nativeContext.character ~= localPlayer.Character or tool:IsDescendantOf(localPlayer.Character)
-            or not previousTool:IsDescendantOf(localPlayer.Character) then nativeContext = context end
+    local pressed, releaseInput = false, nil
+    local function release()
+        local callback = releaseInput
+        releaseInput, pressed = nil, false
+        if callback then pcall(callback) end
     end
-
-    local function restoreNative()
-        for i = #nativeHooks, 1, -1 do
-            local hook = nativeHooks[i]
-            if hook.Owner[hook.Key] == hook.Wrapper then hook.Owner[hook.Key] = hook.Original end
-        end
-        table.clear(nativeHooks)
-        nativeContext, nativeModule = nil, nil
-    end
-
-    local function bindNative(token)
-        local storage = Liquidation.Services.ReplicatedStorage
-        local modules = storage and storage:FindFirstChild('Modules')
-        local items = modules and modules:FindFirstChild('Items')
-        local dagger = items and items:FindFirstChild('ParryingDagger')
-        local script = dagger and dagger:FindFirstChild('ParryClient')
-        if not script then log('ParryClient module unavailable'); return end
-        local ok, module = pcall(require, script)
-        if not enabled or generation ~= token then return end
-        if not ok or type(module) ~= 'table' or type(module.Parry) ~= 'function' or type(module.CanUse) ~= 'function' then
-            log('ParryClient could not be loaded'); return
-        end
-        nativeModule = module
-        if table.isfrozen(module) then return end
-        for _, key in ipairs({'CanUse', 'new'}) do
-            local original = module[key]
-            if type(original) == 'function' then
-                local wrapper
-                if key == 'CanUse' then
-                    wrapper = function(context, ...)
-                        if enabled and generation == token then pcall(capture, context) end
-                        return original(context, ...)
-                    end
-                else
-                    wrapper = function(...)
-                        local result = table.pack(original(...))
-                        if enabled and generation == token then pcall(capture, result[1]) end
-                        return table.unpack(result, 1, result.n)
-                    end
-                end
-                module[key] = wrapper
-                nativeHooks[#nativeHooks + 1] = {Owner = module, Key = key, Original = original, Wrapper = wrapper}
-            end
-        end
-    end
-
-    local function discoverNative()
-        if scanning or not enabled or os.clock() < scanAt then return end
-        local current = nativeContext
-        if current and current.character == localPlayer.Character and current.tool and current.tool.Parent
-            and current.tool:IsDescendantOf(localPlayer.Character) then return end
-        scanning = true
-        scanAt = os.clock() + .5
-        local token = generation
-        local function currentRun() return enabled and generation == token end
-        local ok, err = pcall(function()
-            if type(getgc) == 'function' then
-                for i, value in ipairs(getgc(true)) do
-                    if not currentRun() then return end
-                    if type(value) == 'table' and rawget(value, 'parryEvent') then capture(value) end
-                    if i % 300 == 0 then task.wait() end
-                end
-            end
-            local getter = type(getupvalues) == 'function' and getupvalues or debug and debug.getupvalues
-            local input = Liquidation.Services.UserInputService
-            if type(getconnections) == 'function' and type(getter) == 'function' and input then
-                for _, connection in ipairs(getconnections(input.InputBegan)) do
-                    if not currentRun() then return end
-                    local readable, fn = pcall(function() return connection.Function end)
-                    if readable and type(fn) == 'function' then
-                        local success, values = pcall(getter, fn)
-                        if success and type(values) == 'table' then for _, value in pairs(values) do capture(value) end end
-                    end
-                end
-            end
-        end)
-        if generation == token then scanning = false end
-        if not ok and currentRun() then log('Handler discovery failed: ' .. tostring(err)) end
-    end
-
     local function invoke(entry)
-        if invoking then note(entry, 'busy', 'Waiting: native Parry handler is still running'); return false end
-        local context = nativeContext
-        if not context or context.character ~= localPlayer.Character or not context.tool or not context.tool.Parent then
-            note(entry, 'handler', 'Waiting for the existing ParryClient controller'); return false
+        if pressed then note(entry,'busy','Waiting for previous RMB release');return false end
+        local input = Liquidation.Services.UserInputService
+        if input and input:GetFocusedTextBox() then return false end
+        local ok, err, method
+        if type(mouse2click)=='function' then
+            method='RMB / mouse2click'
+            ok,err=pcall(mouse2click)
+        elseif type(mouse2press)=='function' and type(mouse2release)=='function' then
+            method='RMB / mouse2press'
+            releaseInput=mouse2release
+            ok,err=pcall(mouse2press)
+        else
+            local virtual=Liquidation.Services.VirtualInputManager
+            if not virtual or not input then note(entry,'unavailable','RMB input unavailable');return false end
+            local point=input:GetMouseLocation()
+            method='RMB / VirtualInputManager'
+            releaseInput=function()virtual:SendMouseButtonEvent(point.X,point.Y,1,false,game,0)end
+            ok,err=pcall(virtual.SendMouseButtonEvent,virtual,point.X,point.Y,1,true,game,0)
         end
-        local ok, canUse = pcall(context.CanUse, context)
-        if not ok then note(entry, 'error', 'CanUse error: ' .. tostring(canUse)); return false end
-        if not canUse then
-            local reason = not context.tool:IsDescendantOf(localPlayer.Character) and 'dagger not equipped'
-                or context.isSilenced and 'silenced' or context.isParryOnCooldown and 'cooldown'
-                or context.isParryResolving and 'resolving' or 'busy or low health'
-            note(entry, 'blocked_' .. reason, 'Native CanUse=false: ' .. reason)
-            return false
-        end
-        invoking = true
-        local token = generation
-        local failed = false
-        -- Штатный Parry ожидает завершения анимации: его очистку не прерываем.
-        task.spawn(function()
-            local success, err = pcall(context.Parry, context)
-            failed = not success
-            if enabled and generation == token then
-                invoking = false
-                if not success then note(entry, 'error', 'Native Parry error: ' .. tostring(err)) end
-            end
-        end)
-        if failed then return false end
-        note(entry, 'sent', ('Native ParryClient:Parry dispatched | animation time %.3fs'):format(entry.Track.TimePosition or 0))
+        if not ok then release();note(entry,'error','RMB input failed: '..tostring(err));return false end
+        pressed=true
+        local token=generation
+        task.delay(.04,function()if token==generation then release()end end)
+        note(entry,'sent',('Input sent: %s | animation time %.3fs'):format(method,entry.Track.TimePosition or 0))
         return true
     end
 
@@ -1297,7 +1203,7 @@ local AutoParry = (function()
     local function Disable()
         if enabled then log('Disabled')end
         enabled=false;generation+=1;Liquidation.States.AutoParryEnabled=false
-        invoking,scanning=false,false;restoreNative();disconnect(connections)
+        release();disconnect(connections)
         for player in pairs(records)do remove(player)end
         table.clear(pending)
     end
@@ -1305,15 +1211,12 @@ local AutoParry = (function()
         if enabled then return true end
         table.clear(unknownIds)
         log(('Enabled | trigger on animation detection | range %.1f'):format(range))
-        enabled=true;generation+=1;scanAt=0;Liquidation.States.AutoParryEnabled=true
-        local token=generation
-        task.spawn(function()bindNative(token);if enabled and generation==token then discoverNative()end end)
+        enabled=true;generation+=1;Liquidation.States.AutoParryEnabled=true
         table.insert(connections,players.PlayerAdded:Connect(add));table.insert(connections,players.PlayerRemoving:Connect(remove))
-        table.insert(connections,localPlayer.CharacterRemoving:Connect(function()nativeContext=nil;scanAt=0;table.clear(pending)end))
+        table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();table.clear(pending)end))
         for _,player in ipairs(players:GetPlayers())do add(player)end
         table.insert(connections,run.Heartbeat:Connect(function()
             local now=os.clock()
-            if not scanning and now>=scanAt then task.spawn(discoverNative)end
             for track,entry in pairs(pending)do
                 if entry.Fired then pending[track]=nil
                 elseif not track.IsPlaying or now>entry.Deadline or entry.Record.Character~=entry.Record.Player.Character then
