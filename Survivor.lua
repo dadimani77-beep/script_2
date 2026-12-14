@@ -1068,6 +1068,9 @@ local AutoParry = (function()
     -- User supplied Killer animation IDs. Values are diagnostic names only.
     local PARRY_ANIMATIONS = {
         ['84926129581106'] = 'lungehold',
+        ['123782306962803'] = 'lungeholdvm',
+        ['81963230963908'] = 'attack',
+        ['111427918159250'] = 'attackvm',
         ['117042998468241'] = 'lungehold',
         ['104540716539347'] = 'frenzylungehold',
         ['79310600168078'] = 'attackfr',

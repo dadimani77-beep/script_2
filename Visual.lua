@@ -1955,8 +1955,11 @@ Visual.VeilSpear=(function()
         local now=workspace:GetServerTimeNow()
         for id,flight in pairs(flights)do
             local age=math.max(0,now-flight.LaunchTime)
-            if not flight.Source.Parent or age>=mathModule.MaxLife then flights[id]=nil;erase(id)
-            else draw(id,flight.Source,flight.Origin,flight.Velocity,age,false)end
+            if not flight.Source.Parent or age>=mathModule.MaxLife then
+                flights[id]=nil;erase(id)
+            else
+                draw(id,flight.Source,flight.Origin,flight.Velocity,age,false)
+            end
         end
     end
     function api.SetEnabled(value)
