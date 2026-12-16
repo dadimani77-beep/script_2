@@ -579,26 +579,15 @@ end
 X.SolveBallistic = solveBallistic
 local function aimStep(dt)
 local c = player.Character
-if not c or not usable(c) or input:GetFocusedTextBox() or not input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
-if not X.Flags.ChainAim and not X.Flags.FlaskAim then return end
-if not c:GetAttribute("Butcher") and not c:GetAttribute("Cure") then return end
-if c:GetAttribute("Butcher") and not X.Flags.ChainAim or c:GetAttribute("Cure") and not X.Flags.FlaskAim then return end
+if not c or not c:GetAttribute("Cure") or not usable(c) or input:GetFocusedTextBox() or not input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
 local target = nearestTarget(X.AimRange, "Survivor", true, X.AimFov)
 local camera, root = workspace.CurrentCamera, c:FindFirstChild("HumanoidRootPart")
 if not target or not camera or not root then return end
-local point
-if c:GetAttribute("Cure") then
 local trajectory = mod("Killers.Cure.FlaskTrajectory")
 if not trajectory then return end
 local direction = solveBallistic(root.Position, target.Position, target.AssemblyLinearVelocity, trajectory.ThrowSpeed, trajectory.Gravity, trajectory.UpBias, X.Flags.FlaskHighArc)
 if not direction then return end
-point = camera.CFrame.Position + direction * 100
-else
-local chain = mod("Killers.Butcher.ChainProjectile")
-local speed = chain and chain.SPEED or 140
-local time = math.min((target.Position - root.Position).Magnitude / math.max(1, speed), 0.4)
-point = target.Position + target.AssemblyLinearVelocity * time
-end
+local point = camera.CFrame.Position + direction * 100
 camera.CFrame = camera.CFrame:Lerp(CFrame.lookAt(camera.CFrame.Position, point), 1 - math.exp(-X.AimSmooth * math.min(dt, 0.1)))
 end
 local function anyFlags()
@@ -643,7 +632,7 @@ end)
 if not ok then warnOnce("Update", err) end
 end)
 connections[#connections + 1] = run.RenderStepped:Connect(function(dt)
-if not destroyed and (X.Flags.ChainAim or X.Flags.FlaskAim) then
+if not destroyed and X.Flags.FlaskAim then
 local ok, err = pcall(aimStep, dt); if not ok then warnOnce("AimAssist", err) end
 end
 end)
@@ -663,7 +652,6 @@ local definitions = {
 {"Butcher","Chain","ChainSpeed","[Experimental] Faster Chain Projectile","Increases the local chain projectile speed."},
 {"Butcher","Chain","ChainHitbox","[Experimental] Wider Chain Hitbox","Widens local chain contact detection."},
 {"Butcher","Chain","ChainAngle","[Experimental] Chain Angle Unlock","Allows a wider chain aiming angle."},
-{"Butcher","Aiming","ChainAim","Chain Aim Assist","Hold right mouse to lead a visible survivor with your chain."},
 {"Items","Healing","AutoBandage","Auto Use Bandage","Starts your equipped bandage when your health drops."},
 {"Items","Healing","BandageLowHealth","[Experimental] Low Health Bandage","Allows bandage use below the normal local health threshold."},
 {"Items","Healing","AutoAdrenaline","[Experimental] Auto Adrenaline Shot","Attempts to use your equipped shot when health is low."},
@@ -841,7 +829,7 @@ X.NativeCommits=(function()
         if hooks[fn]then return end
         local entry={Function=fn}
         local function commit(kind,target,id,character,...)
-            if not disposed and ((N.Flags.FastBreak and kind=='generator')or (N.Flags.FastPallet and kind=='pallet'))and id~=nil and character==player.Character then
+            if not disposed and N.Flags.FastPallet and kind=='pallet' and id~=nil and character==player.Character then
                 local u=values(entry.Original)
                 local validate,controller,state,mother=u and u[1],u and u[4],u and u[5],u and u[2]
                 local activeCharacter=u and u[7]
@@ -851,19 +839,15 @@ X.NativeCommits=(function()
                         local before=state.actionToken
                         local token=epoch
                         task.defer(function()
-                            if disposed or token~=epoch or not ((kind=='generator'and N.Flags.FastBreak)or (kind=='pallet'and N.Flags.FastPallet))or player.Character~=character or not target.Parent then return end
+                            if disposed or token~=epoch or not N.Flags.FastPallet or player.Character~=character or not target.Parent then return end
                             if not finite(before)or state.actionToken~=before+1 or not state.isBreaking or mother:GetAttribute('InteractionAnswered')~=id then return end
                             local ok,valid=pcall(validate,kind,id,character)
                             if not ok or not valid or not controller.isActionToken(state.actionToken)then return end
                             if sent[character]==id then return end
-                            local marker
-                            if kind=='generator'then marker=remote('Generator.BreakGenMarker')
-                            else marker=remote('Pallet.Jason.PalletBreakMarker')end
+                            local marker=remote('Pallet.Jason.PalletBreakMarker')
                             if not marker or not marker:IsA('RemoteEvent')then return end
                             sent[character]=id
-                            local success
-                            if kind=='generator'then success=pcall(marker.FireServer,marker,target,id,character,'Break')
-                            else success=pcall(marker.FireServer,marker,id,character)end
+                            local success=pcall(marker.FireServer,marker,id,character)
                             if success then report('Early '..kind..' Break marker sent; server acceptance is not confirmed.')
                             else sent[character]=nil;report('Could not send '..kind..' commit.')end
                         end)
@@ -878,7 +862,7 @@ X.NativeCommits=(function()
     local function scan()
         if scanning or disposed then return end
         if type(getgc)~='function'and type(getconnections)~='function'then report('This executor cannot inspect the loaded controllers.');return end
-        if (N.Flags.JamGuard or N.Flags.FastBreak or N.Flags.FastPallet)and type(hookfunction)~='function'then report('Function hooks are unavailable; only preview can work.')end
+        if (N.Flags.JamGuard or N.Flags.FastPallet)and type(hookfunction)~='function'then report('Function hooks are unavailable; only preview can work.')end
         scanning=true
         local token=epoch
         local objects={}
@@ -915,7 +899,7 @@ X.NativeCommits=(function()
                     local name=named(fn)
                     if (N.Flags.Preview or N.Flags.JamGuard)and shotSignature(fn)then
                         bindShoot(fn)
-                    elseif name=='handleBreak'and (N.Flags.FastBreak or N.Flags.FastPallet) and type(hookfunction)=='function'and scriptName(fn)=='KillerActionController'then bindBreak(fn)end
+                    elseif name=='handleBreak'and N.Flags.FastPallet and type(hookfunction)=='function'and scriptName(fn)=='KillerActionController'then bindBreak(fn)end
                 end
                 if i%200==0 then task.wait()end
             end
@@ -973,7 +957,7 @@ X.NativeCommits=(function()
         if on then task.spawn(scan)end
     end
     local heartbeat=run.Heartbeat:Connect(function(dt)
-        if disposed or not (N.Flags.FastBreak or N.Flags.FastPallet or N.Flags.JamGuard or N.Flags.Preview)then return end
+        if disposed or not (N.Flags.FastPallet or N.Flags.JamGuard or N.Flags.Preview)then return end
         elapsed+=dt;if elapsed<.1 then return end;elapsed=0
         if os.clock()>=nextScan then nextScan=os.clock()+.75;task.spawn(scan)end
         updatePreview()
@@ -982,8 +966,6 @@ X.NativeCommits=(function()
         if not disposed and (N.Flags.Preview or N.Flags.JamGuard)then task.defer(scan)end
     end)
     function N.CreateUI(window)
-        local killer=window:CreateTab({Name='Killer'}):CreateGroup({Name='Generator Commit',Column='Right'})
-        killer:CreateToggle({Name='Fast Generator Break Commit',Default=false,Description='Sends an early Break marker for the active generator action.',Callback=function(on)N.Set('FastBreak',on)end})
         local twist=window:CreateTab({Name='Items'}):CreateGroup({Name='Twist Outcome',Column='Right'})
         twist:CreateToggle({Name='Twist Jam Guard',Default=false,Description='Blocks a predicted jam before shootNow sends the request.',Callback=function(on)N.Set('JamGuard',on)end})
         statusLabel=twist:CreateLabel({Text=status})

@@ -330,6 +330,20 @@ local CombatGroup = SurvivorTab:CreateGroup({
     Column = `Left`,
 });
 
+do
+ local function add(n,m)
+  local t=CombatGroup:CreateToggle({Name=n,Default=false,Callback=function(v)
+   if v then assert(m.Enable())else m.Disable()end
+  end})
+  m.OnChanged=function()
+   local v=m.IsEnabled()
+   if t.Value~=v then t:SetValue(v)end
+  end
+ end
+ add('AutoParry',SurvivorModule.AutoParry)
+ add('Parry V2',SurvivorModule.AutoParryV2)
+end
+
 CombatGroup:CreateToggle({
     Name = 'Veil Spear Trajectory',
     Default = false,
@@ -650,37 +664,6 @@ KillerVeilGroup:CreateToggle({
         if Value then assert(KillerModule.SpearAimBot.Enable(), "Spear Silent Aim is unavailable in this executor") else KillerModule.SpearAimBot.Disable() end;
     end,
 });
-
---// Victory //--
-local KillerVictoryGroup = KillerTab:CreateGroup({
-    Name = `Victory`,
-    Icon = `trophy`,
-    Column = `Right`,
-});
-
-KillerVictoryGroup:CreateToggle({
-    Name = `Beat Game (Killer)`,
-    Default = false,
-    Callback = function(Value)
-        if Value then KillerModule.BeatGameKiller.Enable() else KillerModule.BeatGameKiller.Disable() end;
-    end,
-});
-
---// Map //--
-local KillerMapGroup = KillerTab:CreateGroup({
-    Name = `Map`,
-    Icon = `map`,
-    Column = `Right`,
-});
-
-KillerMapGroup:CreateToggle({
-    Name = `Destroy All Pallets`,
-    Default = false,
-    Callback = function(Value)
-        if Value then KillerModule.DestroyPallets.Enable() else KillerModule.DestroyPallets.Disable() end;
-    end,
-});
-
 
 --[[
 --// Mask Powers //--

@@ -190,7 +190,7 @@ local mobileBaseScale=620/868
 local layoutWidth,layoutHeight=868,desktop and 578 or 390/mobileBaseScale
 local window=frame(gui,0,0,layoutWidth,layoutHeight,bg)
 window.BackgroundTransparency=0
-window.Name='Window';window.AnchorPoint=Vector2.new(.5,.5);window.Position=UDim2.fromScale(.5,.5);corner(window,2);stroke(window,Color3.fromRGB(60,60,60),0)
+window.Name='Window';window.AnchorPoint=Vector2.new(.5,.5);window.Position=UDim2.fromScale(.5,.5);corner(window,12);stroke(window,Color3.fromRGB(60,60,60),0)
 local scale=make('UIScale',window,{Scale=1})
 local previewExtraWidth=0
 local function fit()
@@ -358,7 +358,7 @@ RegisterUnloadCallback(function()
     releaseCursor()
 end)
 
-local sidebar=frame(window,0,0,282,650,Color3.fromRGB(29,29,29));sidebar.BackgroundTransparency=0;sidebar.Size=UDim2.new(0,282,1,0)
+local sidebar=frame(window,0,0,282,650,Color3.fromRGB(29,29,29));sidebar.BackgroundTransparency=0;sidebar.Size=UDim2.new(0,282,1,0);corner(sidebar,12)
 local sidebarRule=frame(window,282,0,1,650,Color3.fromRGB(43,44,44));sidebarRule.Size=UDim2.new(0,1,1,0)
 frame(sidebar,0,30,282,1,Color3.fromRGB(43,44,44))
 frame(sidebar,0,106,282,1,Color3.fromRGB(43,44,44))
@@ -982,12 +982,8 @@ function Window:AddTab(data)
         self.SectionCount+=1
         local side=column=='Right'and 2 or column=='Left'and 1 or self.SectionCount%2==1 and 1 or 2
         local panel=frame(self.Columns[side],0,0,276,0);panel.Size=UDim2.new(1,0,0,0);panel.AutomaticSize=Enum.AutomaticSize.Y
-        panel.BackgroundTransparency=0;panel.LayoutOrder=self.SectionCount;corner(panel,2);stroke(panel,Color3.fromRGB(55,55,55),0)
-        local sectionTitle=label(panel,title~=''and title or 'General',18,7,238,20,11,Color3.fromRGB(180,185,182))
-        sectionTitle.Name='SectionTitle';sectionTitle.Size=UDim2.new(1,-36,0,20)
-        sectionTitle.TextTruncate=Enum.TextTruncate.AtEnd
-        local divider=frame(panel,12,32,252,1,Color3.fromRGB(47,50,48));divider.Size=UDim2.new(1,-24,0,1)
-        local content=frame(panel,0,34,276,0);content.Size=UDim2.new(1,0,0,0);content.AutomaticSize=Enum.AutomaticSize.Y;content.BackgroundTransparency=1
+        panel.BackgroundTransparency=0;panel.LayoutOrder=self.SectionCount;corner(panel,8);stroke(panel,Color3.fromRGB(55,55,55),0)
+        local content=frame(panel,0,8,276,0);content.Size=UDim2.new(1,0,0,0);content.AutomaticSize=Enum.AutomaticSize.Y;content.BackgroundTransparency=1
         make('UIListLayout',content,{SortOrder=Enum.SortOrder.LayoutOrder})
         make('UIPadding',content,{PaddingBottom=UDim.new(0,8)})
         local section={Frame=panel,Content=content}
@@ -1917,7 +1913,7 @@ function Window:CreateESPPreview(tab,data)
     local host=frame(window,0,0,260,layoutHeight,bg)
     local previewHeight=math.min(300,layoutHeight-109)
     host.Name='ESPPreview';host.Position=UDim2.new(1,12,.5,-previewHeight/2);host.Size=UDim2.fromOffset(260,previewHeight);host.Visible=false
-    corner(host,2);stroke(host,Color3.fromRGB(60,60,60),0)
+    corner(host,12);stroke(host,Color3.fromRGB(60,60,60),0)
     local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,16),Size=UDim2.new(1,-28,1,-32),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
     local world=make('WorldModel',viewport,{Name='PreviewWorld'})
     local camera=make('Camera',viewport,{FieldOfView=38});viewport.CurrentCamera=camera
@@ -2099,12 +2095,13 @@ local Library = {Native = UIEnvironment.NexusUI, Options = UIEnvironment.NexusUI
 local nativeWindow = UIEnvironment.Window
 local serial = 0
 local function idFor(tab, group, name)
+    if group=='Combat'and (name=='AutoParry'or name=='Parry V2')then return 'N4_Survivor_'..name:gsub(' ','')end
     if name=='Veil Spear Trajectory'then return 'N4_Survivor_VeilSpearTrajectory'end
     if name=='Generator Colors by Progress'then return 'N4_ESP_GeneratorColorsByProgress'end
     if group=='ESP Outlines'then return ('N4_ESP_Outlines_'..tostring(name)):gsub('[^%w_]','_')end
     if group=='Item Skinchanger'then return ('N4_Visual_ItemSkinchanger_'..tostring(name)):gsub('[^%w_]','_')end
     if group=='Perks'then return ('N4_ESP_Perks_'..tostring(name)):gsub('[^%w_]','_')end
-    if group=='Generator Commit'or group=='Twist Outcome'then return ('N4_NativeCommits_'..tostring(name)):gsub('[^%w_]','_')end
+    if group=='Twist Outcome'then return ('N4_NativeCommits_'..tostring(name)):gsub('[^%w_]','_')end
     if tab=='ESP'then tab='Visual'end
     serial += 1
     return ("N4_" .. tab .. "_" .. group .. "_" .. tostring(name) .. "_" .. serial):gsub("[^%w_]", "_")

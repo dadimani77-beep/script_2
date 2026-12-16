@@ -336,147 +336,6 @@ local DoubleTap = (function()
     }
 end)()
 
--- DESTROY PALLETS --
-
-local DestroyPallets = (function()
-    local enabled = false
-    local destroyed = false
-    local teamListeners = {}
-    local connection = nil
-    local mapCheckConnection = nil
-    
-    local function destroyAllPallets()
-        if destroyed then
-            return
-        end
-        
-        local DestroyGlobal = Liquidation.Services.ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Pallet"):WaitForChild("Jason"):WaitForChild("Destroy-Global")
-        
-        local character = Liquidation.getCharacter()
-        local savedPosition = nil
-        
-        if character and character:FindFirstChild("HumanoidRootPart") then
-            savedPosition = character.HumanoidRootPart.CFrame
-        end
-        
-        destroyed = true
-        
-        local palletsFound = 0
-        for _, obj in ipairs(Liquidation.Services.Workspace:GetDescendants()) do
-            if obj.Name:find("PalletPoint") then
-                palletsFound = palletsFound + 1
-                DestroyGlobal:FireServer(obj)
-            end
-        end
-        
-        task.delay(3.2, function()
-            if savedPosition and character and character:FindFirstChild("HumanoidRootPart") then
-                character.HumanoidRootPart.CFrame = savedPosition
-            end
-        end)
-    end
-    
-    local function resetPalletsState()
-        destroyed = false
-    end
-    
-    local function checkForNewMap()
-        resetPalletsState()
-    end
-    
-    local function updateDestroyPallets()
-        if enabled then
-            resetPalletsState()
-            
-            if connection then
-                connection:Disconnect()
-            end
-            
-            if mapCheckConnection then
-                mapCheckConnection:Disconnect()
-            end
-            
-            mapCheckConnection = Liquidation.Services.Workspace.DescendantAdded:Connect(function(obj)
-                if obj.Name:find("PalletPoint") then
-                    task.wait(0.1)
-                    resetPalletsState()
-                end
-            end)
-            
-            connection = Liquidation.Services.RunService.Heartbeat:Connect(function()
-                if enabled then
-                    destroyAllPallets()
-                end
-            end)
-        else
-            if connection then
-                connection:Disconnect()
-                connection = nil
-            end
-            if mapCheckConnection then
-                mapCheckConnection:Disconnect()
-                mapCheckConnection = nil
-            end
-            resetPalletsState()
-        end
-    end
-    
-    local function Enable()
-        if enabled then return end
-        enabled = true
-        Liquidation.States.DestroyPalletsEnabled = true
-        
-        for _, listener in ipairs(teamListeners) do
-            if type(listener) == "table" then
-                for _, conn in ipairs(listener) do
-                    Liquidation.safeDisconnect(conn)
-                end
-            else
-                Liquidation.safeDisconnect(listener)
-            end
-        end
-        
-        teamListeners = {}
-        
-        updateDestroyPallets()
-    end
-    
-    local function Disable()
-        if not enabled then return end
-        enabled = false
-        Liquidation.States.DestroyPalletsEnabled = false
-        
-        if connection then
-            connection:Disconnect()
-            connection = nil
-        end
-        
-        if mapCheckConnection then
-            mapCheckConnection:Disconnect()
-            mapCheckConnection = nil
-        end
-        
-        resetPalletsState()
-        
-        for _, listener in ipairs(teamListeners) do
-            if type(listener) == "table" then
-                for _, conn in ipairs(listener) do
-                    Liquidation.safeDisconnect(conn)
-                end
-            else
-                Liquidation.safeDisconnect(listener)
-            end
-        end
-        teamListeners = {}
-    end
-    
-    return {
-        Enable = Enable,
-        Disable = Disable,
-        IsEnabled = function() return enabled end
-    }
-end)()
-
 --  NO SLOWDOWN --
 
 local NoSlowdown = (function()
@@ -1035,114 +894,6 @@ local ThirdPerson = (function()
             end
         end
     }
-end)()
-
--- =BEAT GAME (KILLER) --
-
-local BeatGameKiller = (function()
-    local enabled, target, elapsed, pathAt, planning, generation = false, nil, 0, 0, false, 0
-    local points, pointIndex, pathGoal, listeners = {}, 1, nil, {}
-    local pathfinding = game:GetService("PathfindingService")
-    local function valid(player)
-        if not player or player == Liquidation.Player or not player.Team or not player.Team.Name:lower():find("survivor", 1, true) then return false end
-        local character = player.Character
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid or humanoid.Health <= 20 then return false end
-        return character:GetAttribute("IsHooked") ~= true and character:GetAttribute("IsCarried") ~= true and character:GetAttribute("IsTrapped") ~= true
-    end
-    local function plan(root, goal)
-        if planning or os.clock() < pathAt then return end
-        pathAt, planning = os.clock() + 0.8, true
-        generation += 1
-        local token, origin, character = generation, root.Position, Liquidation.getCharacter()
-        task.spawn(function()
-            local path = pathfinding:CreatePath({AgentRadius = 1.8, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 4})
-            local ok = pcall(path.ComputeAsync, path, origin, goal)
-            if token == generation then
-                planning = false
-                if enabled and Liquidation.getCharacter() == character and ok and path.Status == Enum.PathStatus.Success then
-                    points, pointIndex, pathGoal = path:GetWaypoints(), 2, goal
-                else points, pointIndex = {}, 1 end
-            end
-            path:Destroy()
-        end)
-    end
-    local function update(dt)
-        if not enabled or not isKillerTeam() or Liquidation.Motion.Fly then return end
-        local character, root, humanoid = Liquidation.getCharacter(), Liquidation.getRootPart(), Liquidation.getHumanoid()
-        if not character or not root or not humanoid or humanoid.Health <= 0 then return end
-        if os.clock() < Liquidation.Motion.PauseUntil or Liquidation.Motion:IsBlocked(character) then return end
-        elapsed += dt
-        if elapsed < 0.08 then return end
-        elapsed = 0
-        if not valid(target) then
-            target = nil
-            local nearest = math.huge
-            for _, player in ipairs(Liquidation.Services.Players:GetPlayers()) do
-                if valid(player) then
-                    local distance = (player.Character.HumanoidRootPart.Position - root.Position).Magnitude
-                    if distance < nearest then nearest, target = distance, player end
-                end
-            end
-            points, pointIndex, pathGoal, pathAt = {}, 1, nil, 0
-        end
-        if not target then humanoid:Move(Vector3.zero, false); return end
-        local targetRoot = target.Character:FindFirstChild("HumanoidRootPart")
-        if not targetRoot then target = nil; return end
-        local offset = root.Position - targetRoot.Position
-        local horizontal = Vector3.new(offset.X, 0, offset.Z)
-        local distance = offset.Magnitude
-        if distance <= 4 then
-            humanoid:Move(Vector3.zero, false)
-            if horizontal.Magnitude > 0.01 then
-                root.CFrame = CFrame.lookAt(root.Position, Vector3.new(targetRoot.Position.X, root.Position.Y, targetRoot.Position.Z))
-            end
-            Liquidation.NativeAttack()
-            return
-        end
-        local direction = horizontal.Magnitude > 0.01 and horizontal.Unit or Vector3.new(1, 0, 0)
-        local goal = targetRoot.Position + direction * 2.8
-        if not pathGoal or (pathGoal - goal).Magnitude > 6 or #points == 0 then plan(root, goal) end
-        local point = points[pointIndex]
-        while point and (root.Position - point.Position).Magnitude <= 3 do
-            pointIndex += 1
-            point = points[pointIndex]
-        end
-        if point then
-            if point.Action == Enum.PathWaypointAction.Jump then humanoid.Jump = true end
-            humanoid:MoveTo(point.Position)
-        else humanoid:MoveTo(goal) end
-    end
-    local function bind()
-        Liquidation.safeDisconnect(Killer.Connections.BeatGame)
-        Killer.Connections.BeatGame = nil
-        generation += 1
-        target, points, pathGoal, planning, pathAt = nil, {}, nil, false, 0
-        if enabled and isKillerTeam() then Killer.Connections.BeatGame = Liquidation.Services.RunService.Heartbeat:Connect(update) end
-    end
-    local function clearListeners()
-        for _, listener in ipairs(listeners) do
-            if type(listener) == "table" then for _, connection in ipairs(listener) do Liquidation.safeDisconnect(connection) end
-            else Liquidation.safeDisconnect(listener) end
-        end
-        table.clear(listeners)
-    end
-    local function Enable()
-        if enabled then return end
-        enabled, Liquidation.States.BeatGameKillerEnabled = true, true
-        clearListeners()
-        listeners[#listeners + 1] = setupTeamListener(bind)
-        bind()
-    end
-    local function Disable()
-        enabled, Liquidation.States.BeatGameKillerEnabled = false, false
-        clearListeners()
-        bind()
-        local humanoid = Liquidation.getHumanoid()
-        if humanoid then humanoid:Move(Vector3.zero, false) end
-    end
-    return {Enable = Enable, Disable = Disable, IsEnabled = function() return enabled end, GetCurrentTarget = function() return target end}
 end)()
 
 local AbysswalkerCorrupt = (function()
@@ -1960,22 +1711,6 @@ function Killer.Init(nxs)
         end)
     end)
 
-    local DestroyPalletsToggle = Tabs.Killer:AddToggle("DestroyPallets", {
-        Title = "Destroy All Pallets [He also works for the survivor]", 
-        Description = "Smash all the pallets on the map", 
-        Default = false
-    })
-
-    DestroyPalletsToggle:OnChanged(function(v)
-        Liquidation.SafeCallback(function()
-            if v then 
-                DestroyPallets.Enable() 
-            else 
-                DestroyPallets.Disable() 
-            end
-        end)
-    end)
-
     local NoSlowdownToggle = Tabs.Killer:AddToggle("NoSlowdown", {
         Title = "No Slowdown", 
         Description = "Prevents slowdown when attacking", 
@@ -2086,22 +1821,6 @@ function Killer.Init(nxs)
         end)
     end)
     
-    local BeatGameToggle = Tabs.Killer:AddToggle("BeatGame", {
-        Title = "Beat Game (Killer)", 
-        Description = "Automatically hunt and kill all survivors", 
-        Default = false
-    })
-
-    BeatGameToggle:OnChanged(function(v)
-        Liquidation.SafeCallback(function()
-            if v then 
-                BeatGameKiller.Enable() 
-            else 
-                BeatGameKiller.Disable() 
-            end
-        end)
-    end)
-
     local UseFakeSawToggle = Tabs.Killer:AddToggle("UseFakeSaw", {
         Title = "Use Fake Saw [ONLY MASKED]", 
         Description = "Continuously activates Alex's chainsaw attack (kills from 1 time)", 
@@ -2229,14 +1948,12 @@ end
 function Killer.Cleanup()
     
     SpearCrosshair.Disable()
-    DestroyPallets.Disable()
     NoSlowdown.Disable()
     Hitbox.Disable()
     BreakGenerator.Disable()
     ThirdPerson.Disable()
     NoPalletStun.Disable()
     DoubleTap.Disable()      
-    BeatGameKiller.Disable()
     AbysswalkerCorrupt.Disable()
     UseFakeSaw.Disable() 
     AntiBlind.Disable()
@@ -2251,14 +1968,12 @@ function Killer.Cleanup()
 end
 
 Killer.SpearCrosshair = SpearCrosshair;
-Killer.DestroyPallets = DestroyPallets;
 Killer.NoSlowdown = NoSlowdown;
 Killer.Hitbox = Hitbox;
 Killer.BreakGenerator = BreakGenerator;
 Killer.ThirdPerson = ThirdPerson;
 Killer.NoPalletStun = NoPalletStun;
 Killer.DoubleTap = DoubleTap;
-Killer.BeatGameKiller = BeatGameKiller;
 Killer.AbysswalkerCorrupt = AbysswalkerCorrupt;
 Killer.UseFakeSaw = UseFakeSaw;
 Killer.AntiBlind = AntiBlind;
