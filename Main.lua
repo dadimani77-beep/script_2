@@ -1656,20 +1656,6 @@ OutlineGroup:CreateSlider({Name='Outline Saturation',Min=0,Max=100,Default=0,Rou
 OutlineGroup:CreateSlider({Name='Outline Opacity',Min=0,Max=100,Default=53,Rounding=0,Suffix='%',Callback=function(value)VisualModule.ESP.outline.Opacity=value/100;VisualModule.RefreshOutlines()end})
 VisualModule.RefreshOutlines()
 
-do
-    local perks=ESPTab:CreateGroup({Name='Perks',Column='Left'})
-    local enabled=perks:CreateToggle({Name='Perks ESP',Default=false,Description='Shows equipped perk icons below other players when their loadout is available.',Callback=function(value)VisualModule.PerkESP.SetEnabled(value)end})
-    perks:CreateSubToggle(enabled,{Name='Show Perk Names',Default=false,Callback=function(value)VisualModule.PerkESP.SetShowNames(value)end})
-    perks:CreateButton({Name='Copy Perks Diagnostics',Callback=function()
-        local copy=setclipboard or toclipboard
-        if type(copy)~='function'then
-            LiquidationLib:Notify({Title='Perks',Content='Clipboard is unavailable.',Duration=4});return
-        end
-        local ok=pcall(function()copy(VisualModule.PerkESP.GetDiagnostics())end)
-        LiquidationLib:Notify({Title='Perks',Content=ok and 'Diagnostics copied.'or 'Could not copy diagnostics.',Duration=4})
-    end})
-end
-
 Window:CreateESPPreview(ESPTab,{GetSettings=function()return VisualModule.AdvancedESP.settings end,Colors=VisualModule.AdvancedESP.colorMap,GetSkeleton=VisualModule.GetSkeletonSegments})
 
 SurvivorModule.Advanced.CreateUI(Window)

@@ -134,7 +134,8 @@ local Http = game:GetService('HttpService')
 local platformOk,platform=pcall(function()return UIS:GetPlatform()end)
 local desktop=UIS.KeyboardEnabled and not (platformOk and (platform==Enum.Platform.Android or platform==Enum.Platform.IOS))
 local bindingUI,keyButton,keyBorder=false,nil,nil
-local refreshKeyBinding
+local refreshKeyBinding,refreshBindHud,refreshHudScale,clearBindKey
+local bindCapture,capturedInput=false,nil
 local player = Players.LocalPlayer
 local alive, connections, options = true, GuiConnections, NexusUI.Options
 local controlChanged
@@ -591,12 +592,17 @@ local function tab(name,kind,index)
     local caption=label(b,name,51,0,180,43,15,textColor);caption.Name="Caption"
     local tabIcon=icon(b,kind,25,12,19)
     local hover=false
+    local width=math.min(180,math.ceil(game:GetService('TextService'):GetTextSize(name,15,Enum.Font.RobotoMono,Vector2.new(180,43)).X))
+    local glow=frame(b,49,34,width+4,6,Color3.new(1,1,1));glow.BackgroundTransparency=1
+    local line=frame(b,51,36,width,2,Color3.new(1,1,1));line.BackgroundTransparency=1
+    make('UIGradient',line,{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.16,0),NumberSequenceKeypoint.new(.84,0),NumberSequenceKeypoint.new(1,1)})})
     local function refresh()
         local selected=selectedTab==name
         local color=hover and Color3.fromRGB(246,248,247)or selected and textColor or muted
-        tween(caption,{TextColor3=color,Position=UDim2.fromOffset(hover and 55 or 51,0)})
-        tween(tabIcon,{Position=UDim2.fromOffset(hover and 29 or 25,12)})
-        tween(b,{BackgroundTransparency=selected and .45 or hover and .72 or 1})
+        tween(caption,{TextColor3=color})
+        tween(glow,{BackgroundTransparency=hover and .84 or selected and .94 or 1})
+        tween(line,{BackgroundTransparency=hover and 0 or selected and .18 or 1})
+        tween(b,{BackgroundTransparency=selected and .45 or 1})
         for _,object in ipairs(tabIcon:GetChildren())do
             if object:IsA('ImageLabel')then tween(object,{ImageColor3=color,ImageTransparency=hover and 0 or selected and .06 or .18})
             elseif object:IsA('TextLabel')then tween(object,{TextColor3=color})end
@@ -877,6 +883,7 @@ end
 local function findTitle(row,title)
     for _,object in ipairs(row:GetDescendants())do if object:IsA('TextLabel')and (object.Text==title or object.Text==title..'...'or object.Text:sub(1,#title+1)==title..':')then return object end end
 end
+local registerBindCandidate
 local function adapt(id,row,data,kind,values)
     local option=options[id]
     option._RawSet=option.SetValue;option.Value=state[id];option._Ready=true
@@ -926,7 +933,7 @@ end
 function Window:AddTab(data)
     local name=data.Title or 'Tab'
     if name=='VIP'then name='Premium'end
-    local kinds={Main='home',Styles='style',Movement='run',ESP='eye',Zone='bolt',Misc='gear',Visuals='palette',New='new',Other='grid',Premium='star',Configs='save',Settings='gear',Survivor='survivor',Killer='killer',Rage='bolt',Items='grid',Butcher='style',Fun='star',Visual='palette'}
+    local kinds={Binds='grid',Main='home',Styles='style',Movement='run',ESP='eye',Zone='bolt',Misc='gear',Visuals='palette',New='new',Other='grid',Premium='star',Configs='save',Settings='gear',Survivor='survivor',Killer='killer',Rage='bolt',Items='grid',Butcher='style',Fun='star',Visual='palette'}
     local page=tab(name,kinds[name]or 'grid',#tabOrder+1)
     page.AutomaticCanvasSize=Enum.AutomaticSize.None;page.ScrollBarThickness=0
     local object={Title=name,Frame=page,Page=page,Columns={},SectionCount=0}
@@ -1003,11 +1010,15 @@ function Window:AddTab(data)
                 local caption=label(b,groupTitle,66,0,172,38,14,muted);caption.Name='Caption'
                 local childIcon=icon(b,kind,40,9,20)
                 local hovered=false
+                local width=math.min(172,math.ceil(game:GetService('TextService'):GetTextSize(groupTitle,14,Enum.Font.RobotoMono,Vector2.new(172,38)).X))
+                local glow=frame(b,64,32,width+4,5,Color3.new(1,1,1));glow.BackgroundTransparency=1
+                local line=frame(b,66,34,width,2,Color3.new(1,1,1));line.BackgroundTransparency=1
                 local function refresh()
                     local chosen=self.SelectedSubtab==groupTitle
-                    tween(b,{BackgroundTransparency=chosen and .45 or hovered and .72 or 1})
-                    tween(caption,{TextColor3=hovered and Color3.fromRGB(246,248,247)or chosen and textColor or muted,Position=UDim2.fromOffset(hovered and 70 or 66,0)})
-                    tween(childIcon,{Position=UDim2.fromOffset(hovered and 44 or 40,9)})
+                    tween(b,{BackgroundTransparency=chosen and .45 or 1})
+                    tween(caption,{TextColor3=hovered and Color3.fromRGB(246,248,247)or chosen and textColor or muted})
+                    tween(glow,{BackgroundTransparency=hovered and .84 or chosen and .94 or 1})
+                    tween(line,{BackgroundTransparency=hovered and 0 or chosen and .18 or 1})
                     for _,image in ipairs(childIcon:GetChildren())do
                         if image:IsA('ImageLabel')then tween(image,{ImageTransparency=hovered and 0 or chosen and .06 or .18})end
                     end
@@ -1036,7 +1047,9 @@ function Window:AddTab(data)
     function object:AddToggle(id,data)
         data=data or {};local row=controlRow(self:Parent(),48);options[id]=nil
         toggle(row,id,data.Title or id,0,data.Default)
-        adapt(id,row,data,'Toggle');return row
+        local option=adapt(id,row,data,'Toggle');option.Tab=name
+        if registerBindCandidate then registerBindCandidate(id,option)end
+        return row
     end
     function object:AddSlider(id,data)
         data=data or {};local row=controlRow(self:Parent(),48);options[id]=nil
@@ -1106,6 +1119,7 @@ local function configStroke(object,transparency,callback)return stroke(object,ca
 Tabs={}
 for _,name in ipairs({'Survivor','Killer','Rage','Movement','Items','Fun','Visual'})do Tabs[name]=Window:AddTab({Title=name})end
 Tabs.Butcher=Tabs.Killer
+if desktop then Tabs.Binds=Window:AddTab({Title='Binds'})end
 Tabs.Configs=Window:AddTab({Title='Configs'})
 Tabs.Settings=Window:AddTab({Title='Settings'})
 Window:SelectTab(1)
@@ -1344,6 +1358,8 @@ if desktop then
         local ok,key=pcall(function()return Enum.KeyCode[name]end)
         if not ok or not key or key==Enum.KeyCode.Unknown or key==Enum.KeyCode.Escape then return false end
         state.ToggleUIKey=name;currentCloseKey=key;waitingForKey=false;bindingUI=false;refreshKeyBinding()
+        if clearBindKey then clearBindKey(name)end
+        if refreshBindHud then refreshBindHud()end
         if persist~=false then
             local saved=pcall(function()
                 assert(type(writefile)=='function')
@@ -1367,9 +1383,130 @@ if desktop then
                 bindingUI=true;waitingForKey=true;refreshKeyBinding()
     end)
 end
+if desktop then
+    local bindFile='Liquidation/N4/binds.json'
+    local choices,labels,binds={}, {}, {}
+    local rank,selected,serial={},nil,0
+    local ok,saved=pcall(function()return Http:JSONDecode(readfile(bindFile))end)
+    if ok and type(saved)=='table'and type(saved.Items)=='table'then
+        for i,item in ipairs(saved.Items)do
+            if i>20 then break end
+            if type(item)=='table'and type(item.Id)=='string'and type(item.Key)=='string'then
+                local valid,key=pcall(function()return Enum.KeyCode[item.Key]end)
+                if valid and key and key~=Enum.KeyCode.Unknown and key~=Enum.KeyCode.Escape then
+                    serial+=1;binds[item.Id]={Key=item.Key,Order=serial}
+                end
+            end
+        end
+    end
+    for id,item in pairs(binds)do if item.Key==state.ToggleUIKey then binds[id]=nil end end
+    local hud=frame(gui,0,0,250,378);hud.Name='BindHud';hud.BackgroundTransparency=1
+    hud.Position=UDim2.new(1,-263,.44,0);hud.ZIndex=80
+    make('UIListLayout',hud,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,2)})
+    local hudScale=make('UIScale',hud,{Scale=1})
+    local rows={}
+    refreshHudScale=function()
+        local camera=workspace.CurrentCamera
+        local height=camera and camera.ViewportSize.Y or 720
+        hudScale.Scale=math.clamp((height*.54-16)/378,.55,1)
+    end
+    refreshHudScale()
+    local function ordered()
+        local list={}
+        for id,entry in pairs(binds)do
+            if choices[id]then list[#list+1]={Id=id,Key=entry.Key,Order=entry.Order}end
+        end
+        table.sort(list,function(a,b)return a.Order<b.Order end)
+        return list
+    end
+    refreshBindHud=function()
+        for _,row in ipairs(rows)do row:Destroy()end
+        table.clear(rows)
+        local list=ordered()
+        local function add(name,key,index)
+            local row=label(hud,name..' - ['..key..']',0,0,250,16,11,Color3.new(1,1,1))
+            row.Name='BindLine';row.LayoutOrder=index;row.TextTruncate=Enum.TextTruncate.AtEnd
+            row.TextStrokeColor3=Color3.new(0,0,0);row.TextStrokeTransparency=.48;row.ZIndex=80
+            rows[#rows+1]=row
+        end
+        add('Interface',state.ToggleUIKey or 'RightShift',0)
+        for i,item in ipairs(list)do add(choices[item.Id].Title,item.Key,i)end
+    end
+    local function save()
+        if type(writefile)~='function'then return end
+        pcall(function()
+            if type(makefolder)=='function'then pcall(makefolder,'Liquidation');pcall(makefolder,'Liquidation/N4')end
+            writefile(bindFile,Http:JSONEncode({Items=ordered()}))
+        end)
+    end
+    clearBindKey=function(key)
+        local changed=false
+        for id,item in pairs(binds)do
+            if item.Key==key then binds[id]=nil;changed=true end
+        end
+        if changed then save();refreshBindHud()end
+    end
+    local section=Tabs.Binds:AddSection('Toggle binds','Left')
+    local picker=Tabs.Binds:AddDropdown('BindTogglePicker',{
+        Title='Toggle function',Description='Choose a function to bind',Values={'Select a toggle'},Default='Select a toggle'
+    })
+    picker:OnChanged(function(value)selected=labels[value]end)
+    local function refreshChoices()
+        local values={'Select a toggle'}
+        table.clear(labels)
+        local names={}
+        for id,option in pairs(choices)do names[#names+1]={Id=id,Label=option.Tab..' / '..option.Title}end
+        table.sort(names,function(a,b)return a.Label==b.Label and a.Id<b.Id or a.Label<b.Label end)
+        local used={}
+        for _,item in ipairs(names)do
+            local n=(used[item.Label]or 0)+1;used[item.Label]=n
+            local text=item.Label..(n>1 and ' ('..n..')'or '')
+            values[#values+1]=text;labels[text]=item.Id
+        end
+        picker:SetValues(values)
+    end
+    registerBindCandidate=function(id,option)
+        if option.Tab=='Settings'or option.Tab=='Configs'or option.Tab=='Binds'then return end
+        choices[id]=option
+        refreshChoices();refreshBindHud()
+    end
+    Tabs.Binds:AddButton({Title='Assign key',Description='Press a key after selecting a toggle',Callback=function()
+        if not selected or not choices[selected]then notify('Binds','Choose a toggle first.','error');return end
+        bindCapture=true;notify('Binds','Press a key. Esc cancels.',nil,'grid')
+    end})
+    Tabs.Binds:AddButton({Title='Remove bind',Callback=function()
+        if not selected or not binds[selected]then return end
+        binds[selected]=nil;save();refreshBindHud()
+    end})
+    connect(UIS.InputBegan,function(input,processed)
+        if bindCapture then
+            if input.UserInputType~=Enum.UserInputType.Keyboard then return end
+            bindCapture=false;capturedInput=input
+            local key=input.KeyCode
+            if key==Enum.KeyCode.Escape then return end
+            if key==Enum.KeyCode.Unknown or key.Name==state.ToggleUIKey then notify('Binds','That key is reserved.','error');return end
+            if not binds[selected]and #ordered()>=20 then notify('Binds','Maximum 20 function binds.','error');return end
+            for id,item in pairs(binds)do if item.Key==key.Name and id~=selected then binds[id]=nil end end
+            serial+=1;binds[selected]={Key=key.Name,Order=serial};save();refreshBindHud()
+            return
+        end
+        if processed or UIS:GetFocusedTextBox()or input.UserInputType~=Enum.UserInputType.Keyboard or bindingUI then return end
+        if input.KeyCode.Name==state.ToggleUIKey then return end
+        for id,item in pairs(binds)do
+            if item.Key==input.KeyCode.Name and choices[id]then
+                local option=choices[id]
+                option:SetValue(not option.Value)
+                break
+            end
+        end
+    end)
+    refreshBindHud()
+end
 local hotkeyHeld=false
 connect(UIS.InputBegan,function(input,processed)
     if input.KeyCode==Enum.KeyCode.Unknown then return end
+    if capturedInput==input then capturedInput=nil;return end
+    if bindCapture then return end
     if bindingUI then
         if input.KeyCode==Enum.KeyCode.Escape then bindingUI=false;refreshKeyBinding()
         else options.ToggleUIKey.SetValue(input.KeyCode.Name);notify('Interface key','Assigned: '..input.KeyCode.Name,nil,'gear')end
@@ -1779,7 +1916,7 @@ function Window:CreateESPPreview(tab,data)
     local page=tab.Frame
     local host=frame(window,0,0,260,layoutHeight,bg)
     local previewHeight=math.min(300,layoutHeight-109)
-    host.Name='ESPPreview';host.Position=UDim2.new(1,12,1,-85-previewHeight);host.Size=UDim2.fromOffset(260,previewHeight);host.Visible=false
+    host.Name='ESPPreview';host.Position=UDim2.new(1,12,.5,-previewHeight/2);host.Size=UDim2.fromOffset(260,previewHeight);host.Visible=false
     corner(host,2);stroke(host,Color3.fromRGB(60,60,60),0)
     local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,16),Size=UDim2.new(1,-28,1,-32),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
     local world=make('WorldModel',viewport,{Name='PreviewWorld'})

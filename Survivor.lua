@@ -1285,7 +1285,7 @@ function G.Disable()
 end
 function G.Enable()
  if dead then return false end;if on then return true end
- local r=S:FindFirstChild('Remotes');r=r and r:FindFirstChild('Items');r=r and r:FindFirstChild('Parrying Dagger');Q=r and r:FindFirstChild('parry')
+ local r=S:WaitForChild('Remotes',10);r=r and r:WaitForChild('Items',10);r=r and r:WaitForChild('Parrying Dagger',10);Q=r and r:WaitForChild('parry',10)
  assert(Q and Q:IsA('RemoteEvent'),'Parrying Dagger remote is unavailable')
  on=true;Liquidation.States.AutoParryV2Enabled=true
  ParryBus.V1.Disable()
