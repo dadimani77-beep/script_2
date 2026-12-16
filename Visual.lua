@@ -1469,7 +1469,16 @@ Visual.KillerAttackRadius = (function()
         connections[#connections+1]=run.RenderStepped:Connect(update)
         update()
     end
-    return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,GetRadius=function()return radius end}
+    local function SetColor(value)
+        if typeof(value)~='Color3'then return false end
+        color=value
+        for _,record in pairs(records)do
+            for _,part in ipairs(record.Parts)do part.Color=value end
+        end
+        return true
+    end
+    return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,GetRadius=function()return radius end,
+        GetColor=function()return color end,SetColor=SetColor}
 end)()
 
 Visual.ItemSkinchanger = (function()

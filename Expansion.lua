@@ -612,10 +612,11 @@ end
 function X.Set(key, enabled)
 if destroyed then return end
 X.Flags[key] = enabled == true
-if key == "NativeAutoParry" then
-X.Flags.NativeAutoParry = false
-if X.PrimaryParry then
- if enabled then X.PrimaryParry.Enable()else X.PrimaryParry.Disable()end
+if key == "NativeAutoParry" or key == "AutoParryV2" then
+X.Flags[key] = false
+local parry=key=="NativeAutoParry"and X.PrimaryParry or X.SecondaryParry
+if parry then
+ if enabled then parry.Enable()else parry.Disable()end
 end
 return
 end
@@ -669,6 +670,7 @@ local definitions = {
 {"Butcher","Traps","TrapNearHooks","[Experimental] Trap Near Hooks","Removes the local hook clearance restriction."},
 {"Butcher","Traps","TrapOverlap","[Experimental] Trap Player Clearance","Removes the local player clearance restriction."},
 {"Survivor","Auto Parry","NativeAutoParry","Auto Parry","Parries detected nearby killer windups and swings."},
+{"Survivor","Auto Parry","AutoParryV2","AutoParry V2","Parries nearby attacks through the dagger remote."},
 {"Items","Parrying Dagger","DaggerLowHealth","[Experimental] Low Health Parry","Allows local parry attempts at low health."},
 {"Items","Parrying Dagger","DaggerSilence","[Experimental] Parry While Silenced","Allows local parry attempts while silenced."},
 {"Items","Healing","AutoBandage","Auto Use Bandage","Starts your equipped bandage when your health drops."},
@@ -719,7 +721,7 @@ end
 for _, def in ipairs(definitions) do
 local key = def[3]
 local icon
-if key=='NativeAutoParry'then
+if key=='NativeAutoParry'or key=='AutoParryV2'then
  local items=rs:FindFirstChild('Items');local dagger=items and items:FindFirstChild('Parrying Dagger')
  icon=dagger and dagger:IsA('Decal')and dagger.Texture or 'rbxassetid://76822757630703'
 end
@@ -740,7 +742,6 @@ slider("Items","Healing","HealThreshold","Auto Item Health Percent",30,100)
 slider("Survivor","Automation","AutoRange","Automation Distance",2,10,1)
 slider("Survivor","Automation","ThreatStopRange","Stop Action Threat Distance",6,24,1)
 slider("Survivor","Pallet Assist","DodgeRadius","Pallet Threat Distance",4,14,1)
-slider("Survivor","Auto Parry","ParryRange","Parry Range",0,20,1)
 slider("Butcher","Aiming","AimRange","Projectile Aim Range",20,180)
 slider("Butcher","Aiming","AimFov","Projectile Aim FOV",40,400)
 slider("Butcher","Aiming","AimSmooth","Projectile Aim Smoothness",3,30)
@@ -753,9 +754,19 @@ group("Rage","Diagnostics"):CreateButton({Name = "Print Module Status", Descript
 print("[Liquidation N4] contexts=" .. X.Stats.Contexts .. " patches=" .. X.Stats.Patches .. " actions=" .. X.Stats.Actions .. " errors=" .. X.Stats.Errors)
 end})
 end
-function X.BindAutoParry(primary)
+function X.BindAutoParry(primary,secondary)
 X.PrimaryParry=primary
+X.SecondaryParry=secondary
 X.ParryRange=primary.GetRange()
+local a,b=primary.OnChanged,secondary.OnChanged
+local function sync()
+ local p,v=options.NativeAutoParry,options.AutoParryV2
+ if p and p.Value~=primary.IsEnabled()then p:Set(primary.IsEnabled())end
+ if v and v.Value~=secondary.IsEnabled()then v:Set(secondary.IsEnabled())end
+end
+primary.OnChanged=function()if a then a()end;sync()end
+secondary.OnChanged=function()if b then b()end;sync()end
+X.RestorePrimaryParry=function()primary.OnChanged=a;secondary.OnChanged=b end
 end
 function X.Cleanup()
 if destroyed then return end

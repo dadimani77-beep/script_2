@@ -36,6 +36,7 @@ _G.Liquidation = {
     States = {
         NoSlowdownEnabled = false,
         AutoParryEnabled = false,
+        AutoParryV2Enabled = false,
         NoFallEnabled = false,
         NoHitboxEnabled = false,
         CrosshairEnabled = false,
@@ -437,16 +438,6 @@ local CombatGroup = SurvivorTab:CreateGroup({
     Name = `Combat`,
     Icon = `crosshair`,
     Column = `Left`,
-});
-
-CombatGroup:CreateToggle({
-    Name = `Visual Parry Range`,
-    Default = false,
-    Color = SurvivorModule.ParryCircleVisual.GetColor(),
-    ColorCallback = function(value)SurvivorModule.ParryCircleVisual.SetColor(value)end,
-    Callback = function(Value)
-        if Value then SurvivorModule.ParryCircleVisual.Enable() else SurvivorModule.ParryCircleVisual.Disable() end;
-    end,
 });
 
 CombatGroup:CreateToggle({
@@ -1336,11 +1327,13 @@ local VisualTab = Window:CreateTab({
     Icon = `eye`,
 });
 
-local KillerRadiusGroup = VisualTab:CreateGroup({Name = "Killer Radius", Column = "Right"});
+local KillerRadiusGroup = SurvivorTab:CreateGroup({Name = "Combat Visuals", Column = "Right"});
 KillerRadiusGroup:CreateToggle({
     Name = "Killer Attack Radius",
-    Description = "Shows a red dashed area in front of nearby killers.",
+    Description = "Shows the attack area in front of nearby killers.",
     Default = false,
+    Color = VisualModule.KillerAttackRadius.GetColor(),
+    ColorCallback = function(value)VisualModule.KillerAttackRadius.SetColor(value)end,
     Callback = function(Value)
         if Value then VisualModule.KillerAttackRadius.Enable() else VisualModule.KillerAttackRadius.Disable() end;
     end,
@@ -1538,6 +1531,15 @@ BasicESPGroup:CreateToggle({
 });
 
 BasicESPGroup:CreateToggle({
+    Name = "ESP BearTrap",
+    Description = "Highlights Butcher's bear traps through walls.",
+    Default = false,
+    Callback = function(Value)
+        SurvivorModule.Advanced.Set("TrapESP", Value);
+    end,
+});
+
+BasicESPGroup:CreateToggle({
     Name = `Exit Gates ESP`,
     Default = false,
     Color = VisualModule.ESP.settings.ExitGates.Color,
@@ -1672,7 +1674,7 @@ Window:CreateESPPreview(ESPTab,{GetSettings=function()return VisualModule.Advanc
 
 SurvivorModule.Advanced.CreateUI(Window)
 SurvivorModule.ModuleRage.CreateUI(Window)
-ExpansionModule.BindAutoParry(SurvivorModule.AutoParry)
+ExpansionModule.BindAutoParry(SurvivorModule.AutoParry,SurvivorModule.AutoParryV2)
 ExpansionModule.CreateUI(Window)
 ExpansionModule.NativeCommits.CreateUI(Window)
 ExpansionModule.NativeOverrides.CreateUI(Window)

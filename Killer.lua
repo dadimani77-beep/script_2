@@ -480,19 +480,54 @@ end)()
 --  NO SLOWDOWN --
 
 local NoSlowdown = (function()
-    local enabled = false
-    local function Enable()
-        if enabled then return end
-        enabled = true
-        Liquidation.States.NoSlowdownEnabled = true
-        Liquidation.Motion:Set("KillerNoSlow", {Role = "killer", Multiplier = 1})
+    local enabled=false
+    local connections={}
+    local player=Liquidation.Player
+    local changedHumanoid,previousSpeed,lastApplied
+    local function restore()
+        if changedHumanoid and changedHumanoid.Parent and changedHumanoid.WalkSpeed==lastApplied then
+            changedHumanoid.WalkSpeed=previousSpeed
+        end
+        changedHumanoid,previousSpeed,lastApplied=nil,nil,nil
+    end
+    local function finite(value)return typeof(value)=='number'and value==value and math.abs(value)<math.huge end
+    local function update()
+        if not enabled then return end
+        local team=player.Team
+        local character=player.Character
+        if not team or team.Name~='Killer' or not character or not character.Parent then restore();return end
+        if character:GetAttribute('Immobile')and not character:GetAttribute('IsStunned')then restore();return end
+        local humanoid=character:FindFirstChildOfClass('Humanoid')
+        if not humanoid or humanoid.Health<=0 or humanoid.Sit then restore();return end
+        if changedHumanoid and changedHumanoid~=humanoid then restore()end
+        local speed=character:GetAttribute('Speed')
+        if not finite(speed)or speed<=0 then restore();return end
+        local boost=character:GetAttribute('speedboost')
+        local minimum=speed*(finite(boost)and math.max(1,boost)or 1)
+        if not finite(minimum)then restore();return end
+        if humanoid.WalkSpeed<minimum then
+            changedHumanoid,previousSpeed,lastApplied=humanoid,humanoid.WalkSpeed,minimum
+            humanoid.WalkSpeed=minimum
+        elseif changedHumanoid==humanoid and humanoid.WalkSpeed~=lastApplied then
+            changedHumanoid,previousSpeed,lastApplied=nil,nil,nil
+        end
     end
     local function Disable()
-        enabled = false
-        Liquidation.States.NoSlowdownEnabled = false
-        Liquidation.Motion:Remove("KillerNoSlow")
+        enabled=false;Liquidation.States.NoSlowdownEnabled=false
+        for _,connection in ipairs(connections)do connection:Disconnect()end
+        table.clear(connections);restore()
+        if Liquidation.Motion then Liquidation.Motion:Remove('KillerNoSlow')end
     end
-    return {Enable = Enable, Disable = Disable, IsEnabled = function() return enabled end}
+    local function Enable()
+        if enabled then return true end
+        if Liquidation.Motion then Liquidation.Motion:Remove('KillerNoSlow')end
+        enabled=true;Liquidation.States.NoSlowdownEnabled=true
+        connections[#connections+1]=Liquidation.Services.RunService.PreSimulation:Connect(update)
+        connections[#connections+1]=player.CharacterRemoving:Connect(restore)
+        connections[#connections+1]=player:GetPropertyChangedSignal('Team'):Connect(restore)
+        return true
+    end
+    return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end}
 end)()
 
 local Hitbox = (function()
@@ -1603,260 +1638,216 @@ end)()
 
 local SpearAimBot = (function()
 local enabled,active=false,true
-local player,rs=Liquidation.Player,Liquidation.Services.ReplicatedStorage
 local env=getgenv and getgenv()or _G
-for _,key in ipairs({'LiquidationVeilSpearHookV1','LiquidationVeilSpearHookV2'})do
-local old=env[key];if type(old)=='table'then old.Handler,old.Remote,old.StateHandler,old.StateRemote=nil,nil,nil,nil end
-end
-local hookKey='LiquidationVeilSpearHookV3'
-local H=env[hookKey];if type(H)~='table'then H={};env[hookKey]=H end
-local remote,stateRemote,listener,resetListener,predictor,oldPredict,predictWrapper,handler,stateHandler
-local charge,lastThrow
-local homingEnabled,homingConnection=false,nil
-local flights={}
-local status={State='disabled'}
+local player,Players,RunService=Liquidation.Player,Liquidation.Services.Players,Liquidation.Services.RunService
+local priority,selectedPlayer='Nearest survivor',''
+local FAR_DISTANCE=65
+local old=env.LiquidationVeilSpearHookV3
+if type(old)=='table'then old.Handler,old.Remote,old.StateHandler,old.StateRemote=nil,nil,nil,nil end
+local hookKey='LiquidationVeilSpearCombinedV1'
+local H=env[hookKey]
+if type(H)~='table'then H={};env[hookKey]=H end
+local remote,stateRemote,handler,stateHandler,charge
 local speed,gravity,lifetime,spawnOffset=165,Vector3.new(0,-98.1,0),4,3
-local hitsNeeded=2
-local world
-local function finite(n) return type(n) == "number" and n == n and math.abs(n) < 1e8 end
-local function vector(v) return typeof(v) == "Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z) end
-local function sameDirection(a, b)
-return vector(a) and vector(b) and (a - b).Magnitude < 0.001
+local trailIds,trails={},{}
+local trailConnection,trailHeartbeat,nextTrail= nil,nil,0
+local rayParams=RaycastParams.new()
+rayParams.FilterType=Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater=true
+local function clearTrails()
+for _,entry in pairs(trails)do for _,object in ipairs(entry)do object:Destroy()end end
+table.clear(trails);table.clear(trailIds)
 end
-local function solve(origin, target, velocity, power, acceleration, maxTime, offset)
-if not vector(origin) or not vector(target) or not vector(velocity) or not vector(acceleration) or not finite(power) or power <= 0 or not finite(maxTime) or maxTime <= 0 then return {} end
-local relative = target - origin
-if relative.Magnitude <= offset + 0.05 then return {} end
-local function errorAt(t)
-local displacement = relative + velocity * t - acceleration * (0.5 * t * t)
-local reach = power * t + offset
-return displacement:Dot(displacement) - reach * reach
+local function updateTrails()
+local now=os.clock();if now<nextTrail then return end;nextTrail=now+.06
+for id,expires in pairs(trailIds)do if expires<now then trailIds[id]=nil end end
+for model,entry in pairs(trails)do
+if not model.Parent then for _,object in ipairs(entry)do object:Destroy()end;trails[model]=nil
+else entry[1].Enabled=model:GetAttribute('VeilSpearPhase')=='flight'end
 end
-local solutions = {}
-local previousTime, previousError = 0, errorAt(0)
-for i = 1, 256 do
-local t = maxTime * (i / 256)^2
-local currentError = errorAt(t)
-if previousError * currentError <= 0 then
-local low, high, sign = previousTime, t, previousError >= 0
-for _ = 1, 28 do
-local middle = (low + high) * .5
-if (errorAt(middle) >= 0) == sign then low = middle else high = middle end
-end
-local time = (low + high) * .5
-local displacement = relative + velocity * time - acceleration * (.5 * time * time)
-if displacement.Magnitude > .001 and (#solutions == 0 or math.abs(solutions[#solutions].Time-time) > .001) then
-solutions[#solutions+1] = {Direction=displacement.Unit, Time=time}
+if not next(trailIds)then return end
+for _,model in ipairs(workspace:GetChildren())do
+if model:IsA('Model')and not trails[model]and trailIds[model:GetAttribute('VeilSpearId')]and model:GetAttribute('VeilSpearPhase')=='flight'then
+local part=model.PrimaryPart or model:FindFirstChildWhichIsA('BasePart',true)
+if part then
+local a,b=Instance.new('Attachment'),Instance.new('Attachment');a.Name='LiquidationTrailA';b.Name='LiquidationTrailB'
+a.Position=Vector3.new(-.09,0,0);b.Position=Vector3.new(.09,0,0);a.Parent=part;b.Parent=part
+local trail=Instance.new('Trail');trail.Name='LiquidationWhiteSpearTrail';trail.Attachment0=a;trail.Attachment1=b
+trail.Color=ColorSequence.new(Color3.new(1,1,1));trail.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.08),NumberSequenceKeypoint.new(1,1)})
+trail.WidthScale=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(1,0)})
+trail.Lifetime=.45;trail.MinLength=.025;trail.FaceCamera=true;trail.LightEmission=1;trail.LightInfluence=0;trail.Parent=part
+trails[model]={trail,a,b}
 end
 end
-previousTime, previousError = t, currentError
 end
-return solutions
 end
-local function clearPath(origin, direction, power, time, piercing, character)
-if piercing or not world or type(world.cast) ~= "function" then return true end
-local launch = origin + direction * spawnOffset
-if world.cast(origin, launch, character) then return false end
-local previous = launch
-local steps = math.clamp(math.ceil(time / 0.025), 2, 160)
-for i = 1, steps do
-local t = time * i / steps
-local position = launch + direction * power * t + gravity * (0.5 * t * t)
-if world.cast(previous, position, character) then return false end
-previous = position
+local function validVector(value)
+return typeof(value)=='Vector3'and value.X==value.X and value.Y==value.Y and value.Z==value.Z and math.max(math.abs(value.X),math.abs(value.Y),math.abs(value.Z))<1e8
+end
+local function finite(n)return type(n)=='number'and n==n and math.abs(n)<1e8 end
+local function playerXP(other)
+local value=other:GetAttribute('XP') or other:GetAttribute('xp') or other:GetAttribute('Experience')
+local stats=other:FindFirstChild('leaderstats')
+local stat=stats and (stats:FindFirstChild('XP') or stats:FindFirstChild('Exp') or stats:FindFirstChild('Experience'))
+if stat and stat:IsA('ValueBase') then value=stat.Value end
+return tonumber(value) or math.huge
+end
+local function closestSurvivor(origin)
+local myCharacter=player.Character
+local myRoot=myCharacter and myCharacter:FindFirstChild('HumanoidRootPart')
+local reference=myRoot and myRoot.Position or origin
+local targets={}
+for _,other in ipairs(Players:GetPlayers())do
+local character=other.Character
+if other~=player and character then
+local humanoid=character:FindFirstChildOfClass('Humanoid')
+local root=character:FindFirstChild('HumanoidRootPart')
+local survivor=character:HasTag('Survivor')or other.Team and other.Team.Name:lower():find('survivor',1,true)
+if survivor and not character:HasTag('Killer')and humanoid and humanoid.Health>0 and root and validVector(root.Position)and not character:GetAttribute('Knocked')and not character:GetAttribute('IsHooked')and not character:GetAttribute('IsCarried')then
+if priority~='Choose by nickname' or other.Name==selectedPlayer then
+targets[#targets+1]={Root=root,Distance=(root.Position-reference).Magnitude,XP=playerXP(other),Name=other.Name}
+end
+end
+end
+end
+table.sort(targets,function(a,b)
+if priority=='Lowest XP' and a.XP~=b.XP then return a.XP<b.XP end
+if a.Distance~=b.Distance then return a.Distance<b.Distance end
+return a.Name<b.Name
+end)
+local target=targets[1]
+return target and target.Root,target and target.Distance
+end
+local function polynomial(c,t)
+local value=c[#c];for i=#c-1,1,-1 do value=value*t+c[i]end;return value
+end
+local function rootTolerance(c,t)
+local scale=math.abs(c[#c]);for i=#c-1,1,-1 do scale=scale*math.abs(t)+math.abs(c[i])end
+return math.max(1,scale)*1e-10
+end
+local function rootsInInterval(coefficients,low,high)
+local c=table.clone(coefficients)
+while #c>1 and c[#c]==0 do table.remove(c)end
+local result={}
+if #c<=1 then return result end
+local function add(t)
+if t<low-1e-8 or t>high+1e-8 then return end
+for _,old in ipairs(result)do if math.abs(old-t)<1e-6 then return end end
+result[#result+1]=math.clamp(t,low,high)
+end
+if #c==2 then add(-c[1]/c[2]);return result end
+local derivative={};for i=2,#c do derivative[i-1]=c[i]*(i-1)end
+local critical=rootsInInterval(derivative,low,high)
+local points={low};for _,t in ipairs(critical)do points[#points+1]=t end;points[#points+1]=high;table.sort(points)
+for _,t in ipairs(points)do if math.abs(polynomial(c,t))<=rootTolerance(c,t)then add(t)end end
+for i=1,#points-1 do
+local a,b=points[i],points[i+1];local fa,fb=polynomial(c,a),polynomial(c,b)
+if fa*fb<0 then
+for _=1,52 do local mid=(a+b)*.5;local fm=polynomial(c,mid);if (fa>0)==(fm>0)then a=mid;fa=fm else b=mid end end
+add((a+b)*.5)
+end
+end
+table.sort(result);return result
+end
+local function solveAim(origin,target,velocity,power)
+if not validVector(origin)or not validVector(target)or not validVector(velocity)or not finite(power)or power<=0 then return end
+local r=target-origin;if r.Magnitude<=spawnOffset+.05 then return end
+local c={r:Dot(r)-spawnOffset*spawnOffset,2*r:Dot(velocity)-2*power*spawnOffset,velocity:Dot(velocity)-r:Dot(gravity)-power*power,-velocity:Dot(gravity),.25*gravity:Dot(gravity)}
+local roots=rootsInInterval(c,1e-5,lifetime)
+for i=1,#roots do
+local t=roots[i];local displacement=r+velocity*t-gravity*(.5*t*t)
+if displacement.Magnitude>.001 then
+local direction=displacement.Unit
+local landed=origin+direction*(spawnOffset+power*t)+gravity*(.5*t*t)
+if (landed-target-velocity*t).Magnitude<.025 then return direction,t end
+end
+end
+end
+local function isBlocked(origin,target,ignoreList)
+rayParams.FilterDescendantsInstances=ignoreList or {}
+local dir=target-origin
+if dir.Magnitude<0.01 then return false end
+return workspace:Raycast(origin,dir,rayParams)~=nil
+end
+local function pathClear(origin,direction,power,tMax,ignoreList)
+local samples=10
+local prev=origin
+for i=1,samples do
+local t=tMax*i/samples
+local pos=origin+direction*(spawnOffset+power*t)+gravity*(0.5*t*t)
+if isBlocked(prev,pos,ignoreList)then return false end
+prev=pos
 end
 return true
 end
-local function choose(origin, power, piercing, elapsed)
-local character = player.Character
-local best, distance = nil, math.huge
-for _, other in ipairs(Liquidation.Services.Players:GetPlayers()) do
-local c = other.Character
-local root = c and c:FindFirstChild("HumanoidRootPart")
-local humanoid = c and c:FindFirstChildOfClass("Humanoid")
-local survivor = c and (c:HasTag("Survivor") or other.Team and other.Team.Name:lower():find("survivor", 1, true))
-if other ~= player and survivor and root and humanoid and humanoid.Health > 0 and not c:GetAttribute("Knocked") and not c:GetAttribute("IsHooked") and not c:GetAttribute("IsCarried") and vector(root.Position) then
-local d = (root.Position - origin).Magnitude
-if d < distance then
-local velocity = root.AssemblyLinearVelocity
-if not vector(velocity) then velocity = Vector3.zero end
-for _,solution in ipairs(solve(origin, root.Position-velocity*(elapsed or 0), velocity, power, gravity, lifetime, spawnOffset)) do
-if clearPath(origin, solution.Direction, power, solution.Time, piercing, character) then best, distance = solution.Direction, d; break end
+local function solveAimWithObstacles(origin,target,velocity,power,ignoreList)
+local baseDir,baseT=solveAim(origin,target,velocity,power)
+if not baseDir then return nil end
+if pathClear(origin,baseDir,power,baseT,ignoreList)then return baseDir,baseT end
+local candidates={}
+local dist=(target-origin).Magnitude
+for _,dy in ipairs({0.12,0.25,0.45,0.7,-0.12,-0.25})do
+local adj=target+Vector3.new(0,dy*dist,0)
+local dir,t=solveAim(origin,adj,velocity,power)
+if dir and t then candidates[#candidates+1]={dir=dir,t=t,score=math.abs(dy)*dist}end
+end
+local flat=Vector3.new((target-origin).X,0,(target-origin).Z)
+if flat.Magnitude>0.01 then
+local right=Vector3.new(flat.Z,0,-flat.X).Unit
+for _,side in ipairs({1,-1})do
+for _,off in ipairs({4,8,14,22,32})do
+local adj=target+right*(side*off)
+local dir,t=solveAim(origin,adj,velocity,power)
+if dir and t then candidates[#candidates+1]={dir=dir,t=t,score=off+dist*0.01}end
 end
 end
 end
+table.sort(candidates,function(a,b)return a.score<b.score end)
+for _,c in ipairs(candidates)do
+if pathClear(origin,c.dir,power,c.t,ignoreList)then return c.dir,c.t end
 end
-return best
-end
-local function find(path)
-local object=rs;for name in path:gmatch('[^.]+')do object=object and object:FindFirstChild(name)end;return object
-end
-local function requireTable(path)
-local object=find(path);if not object or not object:IsA('ModuleScript')then return end
-local ok,value=pcall(require,object);return ok and type(value)=='table'and value or nil
-end
-local function saveStatus()
-env.LiquidationVeilSpearStatus=status
-if type(writefile)~='function'then return end
-pcall(function()
-if type(makefolder)=='function'then pcall(makefolder,'Liquidation');pcall(makefolder,'Liquidation/N4')end
-writefile('Liquidation/N4/spear-status.json',game:GetService('HttpService'):JSONEncode(status))
-end)
+return nil
 end
 local function observeState(args)
 if not enabled or not active then return end
-if args[1]=='charge'and finite(args[2])and finite(args[3])then
-local character=player.Character
-charge={Sequence=args[2],StartedAt=args[3],Character=character,Piercing=character and (tonumber(character:GetAttribute('VeilSpecialHits'))or 0)>=hitsNeeded}
+if args[1]=='charge'and finite(args[2])and finite(args[3])then charge={Character=player.Character,Sequence=args[2],At=args[3]}
 elseif args[1]=='cancel'and charge and charge.Sequence==args[2]then charge=nil end
 end
 local function rewrite(args)
 if not enabled or not active or not isKillerTeam()then return end
+local camera=workspace.CurrentCamera
+if not camera or not validVector(camera.CFrame.Position)then return end
 local packet=args[1]
-if type(packet)~='table'or not vector(packet.Direction)or not vector(packet.Origin)or not finite(packet.Sequence)or not finite(packet.Time)or not finite(packet.ReleasedAt)then return end
-local character=player.Character
-local charging=charge
-if not charging or charging.Character~=character or charging.Sequence~=packet.Sequence then
-status={State='original throw preserved; waiting for a new charge',Sequence=packet.Sequence};saveStatus();return
+local isPacket=type(packet)=='table'and validVector(packet.Direction)
+local legacy=validVector(packet)and args.n>=2 and type(args[2])=='number'
+if not isPacket and not legacy then return end
+local origin=isPacket and validVector(packet.Origin)and packet.Origin or camera.CFrame.Position
+local target,distance=closestSurvivor(origin)
+if not target then return end
+local power=speed
+if isPacket and charge and charge.Character==player.Character and packet.Sequence==charge.Sequence and finite(packet.ReleasedAt)then
+local duration=packet.ReleasedAt-charge.At
+if duration>0 and duration<=8 then power=math.clamp(duration*speed,1,speed)end
 end
-local duration=packet.ReleasedAt-charging.StartedAt
-if not finite(duration)or duration<=0 or duration>8 then return end
-local power=math.clamp(duration*speed,1,speed)
-local direction=choose(packet.Origin,power,duration>=2 and charging.Piercing)
-charge=nil
-if not vector(direction)or math.abs(direction.Magnitude-1)>.001 then return end
-local copy=table.clone(packet);copy.Direction=direction;args[1]=copy
-lastThrow={At=os.clock(),Sequence=packet.Sequence,Character=character}
-flights[packet.Sequence]={At=os.clock(),Character=character,Sequence=packet.Sequence,Origin=packet.Origin,Direction=direction,Power=power,RequestedTime=packet.Time,Packet=table.clone(copy),Piercing=duration>=2 and charging.Piercing}
-status={State='modified throw sent',Sequence=packet.Sequence,Power=power,DirectionPath='1.Direction',Prediction='original game module'}
-saveStatus()
-return true
-end
-local function vectorData(value)
-if vector(value)then return {X=value.X,Y=value.Y,Z=value.Z}end
-end
-local function inspectFlight(shot)
-if not enabled or flights[shot.Sequence]~=shot then return end
-local module=requireTable('Modules.World.ProjectileVisualsClient')
-local getValues=getupvalues or debug and debug.getupvalues
-if not module or type(module.predict)~='function'or type(getValues)~='function'then return end
-local visited={}
-local function visit(value,depth)
-if depth>3 or visited[value]then return end
-if type(value)=='table'then
-visited[value]=true
-if rawget(value,'Source')==shot.Character and rawget(value,'Sequence')==shot.Sequence and rawget(value,'Model')then
-local contact=rawget(value,'Contact')
-local sample={Age=os.clock()-shot.At,Pending=rawget(value,'Pending'),LastPosition=vectorData(rawget(value,'LastPosition')),Velocity=vectorData(rawget(value,'Velocity')),RenderedFrames=rawget(value,'RenderedFrames')}
-if type(contact)=='table'then
-local part=rawget(contact,'Part');local c=rawget(contact,'Character')
-sample.Contact={Position=vectorData(rawget(contact,'Position')),Part=part and part:GetFullName()or nil,Character=c and c.Name or nil}
-end
-shot.Visual=sample;shot.Record=value
-return true
-end
--- The projectile map is a direct upvalue of the game's spawn function.
-for _,item in pairs(value)do if type(item)=='table'and rawget(item,'Sequence')==shot.Sequence and rawget(item,'Source')==shot.Character then if visit(item,depth+1)then return true end end end
-elseif type(value)=='function'then
-visited[value]=true
-local ok,upvalues=pcall(getValues,value)
-if ok and type(upvalues)=='table'then for _,item in pairs(upvalues)do if type(item)=='table'or type(item)=='function'then if visit(item,depth+1)then return true end end end end
-end
-end
-pcall(visit,module.predict,0)
-if shot.Visual and status.Sequence==shot.Sequence then status.LocalFlight=shot.Visual;saveStatus()end
-end
-local function nearestRoot(position)
-local best,distance=nil,math.huge
-for _,other in ipairs(Liquidation.Services.Players:GetPlayers())do
-local c=other.Character;local root=c and c:FindFirstChild('HumanoidRootPart');local hum=c and c:FindFirstChildOfClass('Humanoid')
-if other~=player and root and hum and hum.Health>0 and(c:HasTag('Survivor')or other.Team and other.Team.Name:lower():find('survivor',1,true))and not c:GetAttribute('Knocked')and not c:GetAttribute('IsHooked')and not c:GetAttribute('IsCarried')then
-local d=(root.Position-position).Magnitude;if d<distance then best,distance=root,d end
-end
-end
-return best,distance
-end
-local function steerDirection(position,direction,distance,character,shot)
-if not world or type(world.cast)~='function'or shot.Piercing then return direction end
-local reach=math.min(distance,math.clamp(shot.Power*.14,5,24))
-if reach<=.1 or not world.cast(position,position+direction*reach,character)then return direction end
-local up=Vector3.new(0,1,0)
-local right=direction:Cross(up)
-if right.Magnitude<.01 then right=Vector3.new(1,0,0)else right=right.Unit end
-local best,score=nil,-math.huge
-for _,side in ipairs({0,-1,1,-2,2})do
-for _,rise in ipairs({.65,1.3,0})do
-local v=direction+right*side*.75+up*rise
-if v.Magnitude>.01 then
-v=v.Unit
-if not world.cast(position,position+v*reach,character)then
-local value=v:Dot(direction)-math.abs(side)*.025
-if value>score then best,score=v,value end
-end
-end
-end
-end
-return best or direction
-end
-local function updateHoming(dt)
-if not enabled or not active or not homingEnabled then return end
-local now=workspace:GetServerTimeNow()
-for sequence,shot in pairs(flights)do
-if shot.Character~=player.Character or os.clock()-shot.At>lifetime+1 then flights[sequence]=nil
-elseif shot.Confirmed then
-local record=shot.Record
-if not record and os.clock()>=(shot.NextRecordSearch or 0)then
-shot.NextRecordSearch=os.clock()+.2;inspectFlight(shot);record=shot.Record
-end
-if record and record.Source==shot.Character and record.Sequence==sequence and record.Model and record.Model.Parent and not record.Contact and vector(record.Origin)and vector(record.Velocity)and finite(record.LaunchTime)then
-local age=math.max(0,now-record.LaunchTime)
-if age<lifetime then
-local position=record.Origin+record.Velocity*age+gravity*(.5*age*age)
-local target,distance=nearestRoot(position)
-if target and distance>.05 then
-local lead=math.clamp(distance/math.max(shot.Power,1),0,.3)
 local velocity=target.AssemblyLinearVelocity
-if not vector(velocity)then velocity=Vector3.zero end
-local delta=target.Position+velocity*lead-position
-if delta.Magnitude>.01 then
-local desired=steerDirection(position,delta.Unit,distance,shot.Character,shot)
-local current=record.Velocity+gravity*age
-local direction=current.Magnitude>.01 and current.Unit or desired
-local alpha=1-math.exp(-22*math.clamp(tonumber(dt)or 1/60,0,.05))
-local blended=direction:Lerp(desired,alpha)
-if blended.Magnitude>.01 then
-local instantaneous=blended.Unit*shot.Power
-local initialVelocity=instantaneous-gravity*age
--- Rebase the ballistic coefficients without changing position, time, identity or collision state.
-record.Origin=position-initialVelocity*age-gravity*(.5*age*age)
-record.Velocity=initialVelocity
-shot.HomingFrames=(shot.HomingFrames or 0)+1
-if not shot.HomingReported then
-shot.HomingReported=true;status.ClientHoming={State='local flight steering active',Sequence=sequence,Target=target.Parent.Name};saveStatus()
+if not validVector(velocity)or velocity.Magnitude>100 then velocity=Vector3.zero end
+local ignoreList={player.Character,target.Parent}
+local direction
+if distance>FAR_DISTANCE then
+direction=solveAim(origin,target.Position,velocity,power)
+else
+direction=solveAimWithObstacles(origin,target.Position,velocity,power,ignoreList)
 end
-end
-end
-end
-end
-end
-end
-end
-end
-local setHoming
-setHoming=function(value)
-homingEnabled=value==true
-if homingConnection then homingConnection:Disconnect();homingConnection=nil end
-if homingEnabled then
-local getValues=getupvalues or debug and debug.getupvalues
-if type(getValues)~='function'then homingEnabled=false;return false end
-homingConnection=Liquidation.Services.RunService.Heartbeat:Connect(function(dt)
-local ok,err=pcall(updateHoming,dt)
-if not ok then status.ClientHoming={State='local steering error',Error=tostring(err):sub(1,200)};saveStatus();setHoming(false)end
-end)
-end
+if not direction then return end
+if not validVector(direction)then return end
+if isPacket then
+local character=player.Character
+trailIds[tostring(character and character:GetAttribute('VeilSpearSession')or 'pending')..':'..tostring(packet.Sequence)]=os.clock()+lifetime+1
+local copy=table.clone(packet);copy.Direction=direction;args[1]=copy
+else args[1]=direction end
 return true
 end
-local function installHook()
+local function install()
 if H.Installed then return true end
 if type(hookmetamethod)~='function'or type(getnamecallmethod)~='function'then return false end
 local wrap=type(newcclosure)=='function'and newcclosure or function(f)return f end
@@ -1865,15 +1856,15 @@ local replacement=wrap(function(self,...)
 local method=getnamecallmethod()
 if method=='FireServer'and(self==H.Remote or self==H.StateRemote)then
 local args=table.pack(...)
-local changed=false
+local ok,changed=true,false
 if self==H.StateRemote and H.StateHandler then pcall(H.StateHandler,args)
-elseif self==H.Remote and H.Handler then local ok,result=pcall(H.Handler,args);changed=ok and result==true end
+elseif self==H.Remote and H.Handler then ok,changed=pcall(H.Handler,args)end
 if type(setnamecallmethod)=='function'then
 setnamecallmethod(method)
-if changed then return nextCall(self,table.unpack(args,1,args.n))end
+if ok and changed then return nextCall(self,table.unpack(args,1,args.n))end
 return nextCall(self,...)
 elseif type(H.Forward)=='function'then
-if changed then return H.Forward(self,table.unpack(args,1,args.n))end
+if ok and changed then return H.Forward(self,table.unpack(args,1,args.n))end
 return H.Forward(self,...)
 end
 end
@@ -1883,58 +1874,46 @@ local ok,original=pcall(hookmetamethod,game,'__namecall',replacement)
 if not ok or type(original)~='function'then return false end
 nextCall=original;H.Installed=true;return true
 end
-local function Disable()
-enabled=false;setHoming(false);Liquidation.States.SpearAimbotEnabled=false
-if H.Handler==handler then H.Handler,H.Remote,H.StateHandler,H.StateRemote=nil,nil,nil,nil end
-if listener then listener:Disconnect();listener=nil end
-if resetListener then resetListener:Disconnect();resetListener=nil end
-if predictor and predictor.predict==predictWrapper then predictor.predict=oldPredict end
-predictor,oldPredict,predictWrapper,charge,lastThrow=nil,nil,nil,nil,nil;table.clear(flights)
-status.State='disabled';env.LiquidationVeilSpearStatus=status
-end
+local function SetPriority(value) priority=value end
+local function SetPlayer(value) selectedPlayer=value end
 local function Enable()
 if enabled then return true end
-local getValues=getupvalues or debug and debug.getupvalues
-if type(getValues)~='function'then warn('[Liquidation] Spear Silent Aim: projectile flight state is unavailable in this executor');return false end
-remote=find('Remotes.Killers.Veil.Spearthrow');stateRemote=find('Remotes.Killers.Veil.SpearState')
-if not remote or not stateRemote or not remote:IsA('RemoteEvent')or not stateRemote:IsA('RemoteEvent')then return false end
-H.Forward=remote.FireServer
-if not installHook()then return false end
-local mathModule=requireTable('Modules.Killers.Veil.SpearMath')
-if mathModule then
+local object=Liquidation.Services.ReplicatedStorage
+for _,name in ipairs({'Remotes','Killers','Veil','Spearthrow'})do object=object and object:FindFirstChild(name)end
+if not object or not object:IsA('RemoteEvent')then return false end
+remote=object;H.Forward=remote.FireServer
+local veil=remote.Parent;stateRemote=veil and veil:FindFirstChild('SpearState')
+local modules=Liquidation.Services.ReplicatedStorage:FindFirstChild('Modules')
+local killers=modules and modules:FindFirstChild('Killers');local folder=killers and killers:FindFirstChild('Veil')
+local mathObject=folder and folder:FindFirstChild('SpearMath')
+if mathObject then
+local ok,mathModule=pcall(require,mathObject)
+if ok and type(mathModule)=='table'then
 if finite(mathModule.Speed)and mathModule.Speed>0 then speed=mathModule.Speed end
-if vector(mathModule.Gravity)then gravity=mathModule.Gravity end
+if validVector(mathModule.Gravity)then gravity=mathModule.Gravity end
 if finite(mathModule.MaxLife)and mathModule.MaxLife>0 then lifetime=mathModule.MaxLife end
 if finite(mathModule.SpawnOffset)and mathModule.SpawnOffset>=0 then spawnOffset=mathModule.SpawnOffset end
-if finite(mathModule.SpecialHitsNeeded)then hitsNeeded=mathModule.SpecialHitsNeeded end
 end
-world=requireTable('Modules.Killers.Veil.SpearWorld')
-enabled,active=true,true;handler,stateHandler=rewrite,observeState
+end
+if not install()then return false end
+enabled,active=true,true;charge=nil;handler,stateHandler=rewrite,observeState
+nextTrail=0
+if stateRemote then trailConnection=stateRemote.OnClientEvent:Connect(function(kind,packet)
+if kind=='launch'and type(packet)=='table'and packet.Source==player.Character and packet.Id then trailIds[packet.Id]=os.clock()+lifetime+1 end
+end)end
+trailHeartbeat=RunService.Heartbeat:Connect(function()pcall(updateTrails)end)
 H.Handler,H.Remote,H.StateHandler,H.StateRemote=handler,remote,stateHandler,stateRemote
-setHoming(true)
-status={State='ready'};env.LiquidationVeilSpearStatus=status
-resetListener=player.CharacterRemoving:Connect(function()charge,lastThrow=nil,nil;table.clear(flights)end)
-listener=stateRemote.OnClientEvent:Connect(function(action,packet)
-if type(packet)~='table'then return end
-local shot=flights[packet.Sequence]
-if not shot and packet.Id then for _,candidate in pairs(flights)do if candidate.Id==packet.Id then shot=candidate;break end end end
-if action=='launch'and packet.Source==player.Character and shot then
-shot.Id=packet.Id;shot.Confirmed=true
-status={State='server launch confirmed',Sequence=shot.Sequence,RequestedSpeed=shot.Power,ServerSpeed=packet.Speed,RequestedDirection=vectorData(shot.Direction),ServerDirection=vectorData(packet.Direction),ServerOrigin=vectorData(packet.Origin),Prediction='original game module'}
-saveStatus()
-for _,delay in ipairs({.2,.65,1.2})do task.delay(delay,function()inspectFlight(shot)end)end
-elseif action=='stop'and shot then
-status.State='server stopped projectile';status.Sequence=shot.Sequence;status.Reason=tostring(packet.Reason or 'not supplied');status.ImpactType=typeof(packet.Impact);status.Position=vectorData(packet.Position);status.Age=os.clock()-shot.At
-saveStatus();flights[shot.Sequence]=nil
-elseif action=='reject'and shot then
-status.State='server rejected modified throw';status.Sequence=shot.Sequence;status.Reason=tostring(packet.Reason or packet.Message or packet.Code or 'not supplied');saveStatus();flights[shot.Sequence]=nil
-warn('[Liquidation] Spear Silent Aim: server rejected throw ('..status.Reason..'); see Liquidation/N4/spear-status.json')
-end
-for seq,item in pairs(flights)do if os.clock()-item.At>lifetime+1 then flights[seq]=nil end end
-end)
+Liquidation.States.SpearAimbotEnabled=true
 return true
 end
-return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,Toggle=function()active=not active;return active end}
+local function Disable()
+enabled=false;charge=nil;Liquidation.States.SpearAimbotEnabled=false
+if trailConnection then trailConnection:Disconnect();trailConnection=nil end
+if trailHeartbeat then trailHeartbeat:Disconnect();trailHeartbeat=nil end
+clearTrails()
+if H.Handler==handler then H.Handler,H.Remote,H.StateHandler,H.StateRemote=nil,nil,nil,nil end
+end
+return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,Toggle=function()active=not active;return active end,SetPriority=SetPriority,SetPlayer=SetPlayer}
 end)()
 
 -- MASK POWERS --
@@ -2173,7 +2152,7 @@ function Killer.Init(nxs)
 
     local SpearAimbotToggle = Tabs.Killer:AddToggle("SpearAimbot", {
         Title = "Spear Silent Aim (Veil)",
-        Description = "Guides thrown spears toward nearby survivors without moving your camera.",
+        Description = "Long range ballistic aim and close range obstacle aware aim.",
         Default = false
     })
 
@@ -2186,6 +2165,36 @@ function Killer.Init(nxs)
             end
         end)
     end)
+
+    local SpearPriority = Tabs.Killer:AddDropdown("SpearTargetPriority", {
+        Title = "Spear target priority",
+        Values = {"Nearest survivor", "Lowest XP", "Choose by nickname"},
+        Multi = false,
+        Default = "Nearest survivor"
+    })
+    SpearPriority:OnChanged(function(value) SpearAimBot.SetPriority(value) end)
+
+    local function survivorNames()
+        local names = {"--"}
+        for _, other in ipairs(Liquidation.Services.Players:GetPlayers()) do
+            if other ~= Liquidation.Player then names[#names + 1] = other.Name end
+        end
+        table.sort(names, function(a, b) return a == "--" or (b ~= "--" and a < b) end)
+        return names
+    end
+    local SpearPlayer = Tabs.Killer:AddDropdown("SpearTargetPlayer", {
+        Title = "Survivor nickname",
+        Description = "Used when target priority is Choose by nickname",
+        Values = survivorNames(),
+        Multi = false,
+        Default = "--"
+    })
+    SpearPlayer:OnChanged(function(value) SpearAimBot.SetPlayer(value) end)
+    local function refreshSpearPlayers() SpearPlayer:SetValues(survivorNames()) end
+    table.insert(Killer.Connections, Liquidation.Services.Players.PlayerAdded:Connect(refreshSpearPlayers))
+    table.insert(Killer.Connections, Liquidation.Services.Players.PlayerRemoving:Connect(function()
+        task.defer(refreshSpearPlayers)
+    end))
 
     local MaskPowers = Tabs.Killer:AddDropdown("MaskPowers", {
         Title = "Mask Powers",

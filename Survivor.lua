@@ -1059,193 +1059,253 @@ local NoSlowdown = (function()
     return {Enable = Enable, Disable = Disable, IsEnabled = function() return enabled end}
 end)()
 
-local AutoParry = (function()
-    local enabled, generation, range = false, 0, 10
-    local players, run = Liquidation.Services.Players, Liquidation.Services.RunService
-    local localPlayer = Liquidation.Player
-    local records, connections, pending = {}, {}, {}
-    -- User supplied Killer animation IDs. Values are diagnostic names only.
-    local PARRY_ANIMATIONS = {
-        ['84926129581106'] = 'lungehold',
-        ['123782306962803'] = 'lungeholdvm',
-        ['81963230963908'] = 'attack',
-        ['111427918159250'] = 'attackvm',
-        ['129626174716003'] = 'lungehold',
-        ['138606330835999'] = 'lungeholdvm',
-        ['113691709436161'] = 'attack',
-        ['132549827448757'] = 'attackvm',
-        ['117042998468241'] = 'lungehold',
-        ['104540716539347'] = 'frenzylungehold',
-        ['79310600168078'] = 'attackfr',
-        ['93902163029544'] = 'lungehold',
-    }
-    local unknownIds={}
-    local function log(message)
-        print('[AutoParry] '..message)
-    end
-    local function note(entry,key,message)
-        entry.Logged=entry.Logged or {}
-        if entry.Logged[key]then return end
-        entry.Logged[key]=true;entry.LastReason=message
-        log('ID '..entry.Id..' | '..message)
-    end
-    local function disconnect(list)for _,c in ipairs(list)do Liquidation.safeDisconnect(c)end;table.clear(list)end
-    local function root(character)return character and character:FindFirstChild('HumanoidRootPart')end
-    local function killer(player,character)
-        return character and (character:HasTag('Killer') or player.Team and player.Team.Name:lower():find('killer',1,true))
-    end
-    local pressed, releaseInput, inputAttempt = false, nil, nil
-    local function release()
-        local callback = releaseInput
-        releaseInput, pressed = nil, false
-        if callback then pcall(callback) end
-    end
-    local function invoke(entry)
-        if pressed then note(entry,'busy','Waiting for previous RMB release');return false end
-        local input = Liquidation.Services.UserInputService
-        if input and input:GetFocusedTextBox() then return false end
-        local ok, err, method
-        local virtual=Liquidation.Services.VirtualInputManager
-        inputAttempt=entry
-        entry.InputObserved=false
-        pressed=true
-        if virtual and input then
-            local point=input:GetMouseLocation()
-            method='RMB / VirtualInputManager'
-            releaseInput=function()virtual:SendMouseButtonEvent(point.X,point.Y,1,false,game,0)end
-            ok,err=pcall(function()virtual:SendMouseButtonEvent(point.X,point.Y,1,true,game,0)end)
-            if not ok then release();pressed=true end
-        end
-        if not ok and type(mouse2press)=='function' and type(mouse2release)=='function' then
-            method='RMB / mouse2press'
-            releaseInput=mouse2release
-            ok,err=pcall(mouse2press)
-        end
-        if not ok then release();inputAttempt=nil;note(entry,'error','RMB input failed: '..tostring(err or 'press/release input unavailable'));return false end
-        local token=generation
-        task.delay(.04,function()if token==generation then release()end end)
-        task.delay(.12,function()
-            if not enabled or generation~=token then return end
-            if not entry.InputObserved then note(entry,'input_missing','RMB was dispatched but no InputBegan was observed')end
-            if inputAttempt==entry then inputAttempt=nil end
-        end)
-        note(entry,'sent',('RMB press dispatched: %s | animation time %.3fs'):format(method,entry.Track.TimePosition or 0))
-        return true
-    end
-
-    local function tryAttack(record,track,entry)
-        if not enabled or entry.Fired then return end
-        if not isSurvivorTeam()then note(entry,'role','Skipped: own role is not Survivor');return end
-        if not killer(record.Player,record.Character)then note(entry,'enemyrole','Skipped: target is no longer Killer');return end
-        local a,b=root(localPlayer.Character),root(record.Character)
-        if not a or not b then note(entry,'root','Skipped: own or Killer root missing');return end
-        if not track.IsPlaying then note(entry,'stopped','Skipped: animation stopped');return end
-        local offset=a.Position-b.Position
-        if offset.Magnitude>range then note(entry,'range',('Skipped: distance %.1f > range %.1f'):format(offset.Magnitude,range));return end
-        local character=localPlayer.Character
-        local before=tonumber(character and character:GetAttribute('ParryLands'))or 0
-        if invoke(entry)then
-            entry.Fired=true
-            local token=generation
-            task.delay(.5,function()
-                if not enabled or token~=generation or localPlayer.Character~=character then return end
-                local after=tonumber(character:GetAttribute('ParryLands'))or 0
-                if after>before then
-                    note(entry,'result','ParryLands increased after input')
-                else
-                    note(entry,'result','No ParryLands increase observed in 0.5s; input sent, successful parry not confirmed')
-                end
-            end)
-        end
-    end
-    local function played(record,track)
-        if not enabled or not track or not killer(record.Player,record.Character)then return end
-        local animation=track.Animation
-        local id=animation and tostring(animation.AnimationId):match('%d+')
-        if not id then return end
-        if not PARRY_ANIMATIONS[id]then
-            if not unknownIds[id]then
-                unknownIds[id]=true
-                log('Killer animation ID '..id..' | name '..tostring(animation and animation.Name or track.Name)..' | ignored: not in AutoParry table')
-            end
-            return
-        end
-        if pending[track]then return end
-        log('Detected ID '..id..' | '..PARRY_ANIMATIONS[id]..(' | time %.3fs'):format(track.TimePosition or 0))
-        local position=tonumber(track.TimePosition)or 0
-        if position>.15 then log('ID '..id..' | skipped: detected late (>0.15s)');return end
-        local now=os.clock()
-        local entry={Record=record,Id=id,Track=track,At=now,Deadline=now+.12,Fired=false}
-        pending[track]=entry
-        tryAttack(record,track,entry)
-    end
-    local function bindCharacter(record,character)
-        disconnect(record.CharacterConnections)
-        for track,entry in pairs(pending)do if entry.Record==record then pending[track]=nil end end
-        record.Character=character;record.Animators={}
-        local function attach(object)
-            if not object:IsA('Animator')or record.Animators[object]then return end
-            record.Animators[object]=true
-            table.insert(record.CharacterConnections,object.AnimationPlayed:Connect(function(track)played(record,track)end))
-            for _,track in ipairs(object:GetPlayingAnimationTracks())do if track.TimePosition<=.18 then played(record,track)end end
-        end
-        table.insert(record.CharacterConnections,character.DescendantAdded:Connect(attach))
-        for _,object in ipairs(character:GetDescendants())do attach(object)end
-    end
-    local function remove(player)
-        local record=records[player];if not record then return end
-        disconnect(record.Connections);disconnect(record.CharacterConnections);records[player]=nil
-        for track,entry in pairs(pending)do if entry.Record==record then pending[track]=nil end end
-    end
-    local function add(player)
-        if player==localPlayer or records[player]then return end
-        local record={Player=player,Connections={},CharacterConnections={},Animators={}}
-        records[player]=record
-        table.insert(record.Connections,player.CharacterAdded:Connect(function(character)bindCharacter(record,character)end))
-        table.insert(record.Connections,player.CharacterRemoving:Connect(function()disconnect(record.CharacterConnections);record.Character=nil end))
-        if player.Character then bindCharacter(record,player.Character)end
-    end
-    local function Disable()
-        if enabled then log('Disabled')end
-        enabled=false;generation+=1;Liquidation.States.AutoParryEnabled=false
-        release();inputAttempt=nil;disconnect(connections)
-        for player in pairs(records)do remove(player)end
-        table.clear(pending)
-    end
-    local function Enable()
-        if enabled then return true end
-        table.clear(unknownIds)
-        log(('Enabled | trigger on animation detection | range %.1f'):format(range))
-        enabled=true;generation+=1;Liquidation.States.AutoParryEnabled=true
-        local input=Liquidation.Services.UserInputService
-        if input then
-            table.insert(connections,input.InputBegan:Connect(function(event,processed)
-                local entry=inputAttempt
-                if entry and event.UserInputType==Enum.UserInputType.MouseButton2 then
-                    entry.InputObserved=true
-                    note(entry,'input_observed','RMB InputBegan observed | processed='..tostring(processed))
-                end
-            end))
-        end
-        table.insert(connections,players.PlayerAdded:Connect(add));table.insert(connections,players.PlayerRemoving:Connect(remove))
-        table.insert(connections,localPlayer.CharacterRemoving:Connect(function()release();inputAttempt=nil;table.clear(pending)end))
-        for _,player in ipairs(players:GetPlayers())do add(player)end
-        table.insert(connections,run.Heartbeat:Connect(function()
-            local now=os.clock()
-            for track,entry in pairs(pending)do
-                if entry.Fired then pending[track]=nil
-                elseif not track.IsPlaying or now>entry.Deadline or entry.Record.Character~=entry.Record.Player.Character then
-                    local reason=not track.IsPlaying and 'animation stopped' or entry.Record.Character~=entry.Record.Player.Character and 'Killer character replaced' or 'trigger window expired'
-                    note(entry,'expired','Not triggered: '..reason..'; last reason: '..(entry.LastReason or 'attack input was not sent'))
-                    pending[track]=nil
-                else tryAttack(entry.Record,track,entry)end
-            end
-        end))
-        return true
-    end
-    return {Enable=Enable,Disable=Disable,IsEnabled=function()return enabled end,SetRange=function(value)local n=tonumber(value);if n and n==n then range=math.clamp(n,0,20)end end,GetRange=function()return range end}
+local ParryBus={}
+function ParryBus.Sync()
+ for _,g in pairs(ParryBus)do
+  if type(g)=='table'and g.OnChanged then g.OnChanged()end
+ end
+end
+local PIDS={['84926129581106']=true,['123782306962803']=true,['81963230963908']=true,['111427918159250']=true,
+['129626174716003']=true,['138606330835999']=true,['113691709436161']=true,['132549827448757']=true,
+['117042998468241']=true,['104540716539347']=true,['79310600168078']=true,['93902163029544']=true,
+['125430111937587']=true,['106859061030976']=true,['100014992013740']=true,['109126228335696']=true,
+['105374834496520']=true,['111920872708571']=true,['115244153053858']=true,['135002183282873']=true,
+['111471189402744']=true,['127417297154354']=true,['81877269249538']=true}
+for id in pairs(table.clone(PIDS))do
+ PIDS['rbxassetid://'..id]=true;PIDS['http://www.roblox.com/asset/?id='..id]=true;PIDS['https://www.roblox.com/asset/?id='..id]=true
+end
+local ParryInput=(function()
+local P=game:GetService('Players')
+local L=P.LocalPlayer
+local I=game:GetService('UserInputService')
+local V=game:GetService('VirtualInputManager')
+local n,u,touch=0,nil,nil
+local function up()n+=1;local f=u;u=nil;if f then pcall(f)end end
+local function button()
+ local character=L.Character
+ local dagger=character and character:FindFirstChild('Parrying Dagger')
+ if not dagger or not dagger:IsA('Tool')then return end
+ local gui=L:FindFirstChildOfClass('PlayerGui')
+ local screen=gui and gui:FindFirstChild('Survivor-mob')
+ local controls=screen and screen:FindFirstChild('Controls')
+ local target=controls and controls:FindFirstChild('Gui-mob')
+ if not target or not target:IsA('ImageButton')or not target.Active or not target.Interactable then return end
+ local node=target
+ while node and node~=gui do
+  if node:IsA('GuiObject')and not node.Visible or node:IsA('ScreenGui')and not node.Enabled then return end
+  node=node.Parent
+ end
+ if node~=gui then return end
+ local size=target.AbsoluteSize
+ if size.X<=0 or size.Y<=0 then return end
+ local point=target.AbsolutePosition+size*.5
+ if screen:IsA('ScreenGui')and not screen.IgnoreGuiInset then
+  local ok,inset=pcall(function()return game:GetService('GuiService'):GetGuiInset()end)
+  if not ok then return end
+  point+=inset
+ end
+ return point
+end
+local function tap()
+ local point=button()
+ if not point then return false end
+ if not touch then
+  local ok,value=pcall(function()return I:CreateVirtualInput()end)
+  if not ok or not value then return false end
+  touch=value
+ end
+ local input=touch
+ local ok=pcall(function()
+  input:SendMousePosition(point)
+  input:SendMouseButton(point,Enum.UserInputType.MouseButton1,true)
+ end)
+ if not ok then return false end
+ u=function()input:SendMouseButton(point,Enum.UserInputType.MouseButton1,false)end
+ return true
+end
+local function click()
+ up()
+ if I.PreferredInput==Enum.PreferredInput.Touch then
+  if not tap()then return false end
+ else
+  local p=I:GetMouseLocation()
+  u=function()V:SendMouseButtonEvent(p.X,p.Y,1,false,game,0)end
+  local ok=pcall(function()V:SendMouseButtonEvent(p.X,p.Y,1,true,game,0)end)
+  if not ok then
+   up()
+   if type(mouse2press)~='function'or type(mouse2release)~='function'then return false end
+   u=mouse2release;ok=pcall(mouse2press)
+  end
+  if not ok then up();return false end
+ end
+ local k=n
+ task.delay(.04,function()if n==k then up()end end)
+ return true
+end
+return {click=click,up=up,reset=function()touch=nil;up()end}
 end)()
 
+local AutoParry = (function()
+local PI=ParryInput
+local R,F=7,math.cos(math.rad(85))
+local P=game:GetService('Players')
+local L=P.LocalPlayer
+local D=PIDS
+local A,C,G={},{},{}
+local B=setmetatable({},{__mode='k'})
+local on,dead=false,false
+local function off(c)for _,v in ipairs(c)do v:Disconnect()end;table.clear(c)end
+local function hit(t,q)
+ local c=q.c
+ if not c or not t.IsPlaying then return false end
+ local a=L.Character and L.Character:FindFirstChild('HumanoidRootPart')
+ local b=c:FindFirstChild('HumanoidRootPart')
+ if not a or not b then return false end
+ local d=a.Position-b.Position
+ if d.Magnitude>R then return false end
+ local f=b.CFrame.LookVector
+ d=Vector3.new(d.X,0,d.Z);f=Vector3.new(f.X,0,f.Z)
+ return(d.Magnitude<.01 or f.Magnitude>.01 and f.Unit:Dot(d.Unit)>=F)and PI.click()or false
+end
+local function play(q,t)
+ local a=t.Animation;if not a then return end
+ local s=a.AnimationId;local v=B[a]
+ if not v or v[1]~=s then v={s,D[s]or D[tostring(s):match('%d+')]or false};B[a]=v end
+ if not v[2]then return end
+ hit(t,q)
+end
+local function clear(q)
+ off(q.cns);q.c=nil;q.a={};q.n+=1
+end
+local function bind(q,c)
+ clear(q);q.c=c;local k=q.n
+ local function valid()return on and A[q.p]==q and q.c==c and q.n==k end
+ local function add(a)
+  if not valid()or not a:IsA('Animator')or q.a[a]then return end
+  q.a[a]=true;q.cns[#q.cns+1]=a.AnimationPlayed:Connect(function(t)play(q,t)end)
+ end
+ q.cns[#q.cns+1]=c.DescendantAdded:Connect(add)
+ local h=c:FindFirstChildOfClass('Humanoid');local a=h and h:FindFirstChildOfClass('Animator');if a then add(a)end
+ task.defer(function()
+  if not valid()then return end
+  for j,a in ipairs(c:GetDescendants())do if not valid()then return end;add(a);if j%128==0 then task.wait()end end
+ end)
+end
+local function del(p)local q=A[p];if q then clear(q);off(q.pns);A[p]=nil end end
+local function add(p)
+ if p==L or A[p]then return end
+ local q={p=p,cns={},pns={},a={},n=0};A[p]=q
+ q.pns[1]=p.CharacterAdded:Connect(function(c)bind(q,c)end)
+ q.pns[2]=p.CharacterRemoving:Connect(function()clear(q)end)
+ if p.Character then bind(q,p.Character)end
+end
+function G.Disable()
+ Liquidation.States.AutoParryEnabled=false
+ local was=on;on=false;PI.reset();off(C)
+ for p in pairs(A)do del(p)end
+ table.clear(B)
+ if was then ParryBus.Sync()end
+end
+function G.Enable()
+ if dead then return false end;if on then return true end
+ on=true;Liquidation.States.AutoParryEnabled=true
+ if ParryBus.V2 then ParryBus.V2.Disable()end
+ C[1]=P.PlayerAdded:Connect(add);C[2]=P.PlayerRemoving:Connect(del);C[3]=L.CharacterRemoving:Connect(PI.up)
+ for _,p in ipairs(P:GetPlayers())do add(p)end
+ ParryBus.Sync()
+ return true
+end
+function G.IsEnabled()return on end
+function G.GetRange()return R end
+function G.SetRange(r)local value=tonumber(r);if value and value==value then R=math.clamp(value,0,20);if ParryBus.V2 then ParryBus.V2.SetRange(R)end end end
+function G.Destroy()if dead then return end;G.Disable();dead=true end
+ParryBus.V1=G
+return G
+end)()
+
+local AutoParryV2 = (function()
+local R,F=AutoParry.GetRange(),math.cos(math.rad(85))
+local S=game:GetService('ReplicatedStorage')
+local P=game:GetService('Players')
+local L=P.LocalPlayer
+local Q
+local D=PIDS
+local A,C,G={},{},{}
+local B=setmetatable({},{__mode='k'})
+local on,dead=false,false
+local function off(c)for _,v in ipairs(c)do v:Disconnect()end;table.clear(c)end
+local function fire()
+ local c=L.Character;if not c then return false end
+ return pcall(function()Q:FireServer(c)end)
+end
+local function hit(t,q)
+ local c=q.c
+ if not c or not t.IsPlaying then return false end
+ local a=L.Character and L.Character:FindFirstChild('HumanoidRootPart')
+ local b=c:FindFirstChild('HumanoidRootPart')
+ if not a or not b then return false end
+ local d=a.Position-b.Position
+ if d.Magnitude>R then return false end
+ local f=b.CFrame.LookVector
+ d=Vector3.new(d.X,0,d.Z);f=Vector3.new(f.X,0,f.Z)
+ return(d.Magnitude<.01 or f.Magnitude>.01 and f.Unit:Dot(d.Unit)>=F)and fire()or false
+end
+local function play(q,t)
+ local a=t.Animation;if not a then return end
+ local s=a.AnimationId;local v=B[a]
+ if not v or v[1]~=s then v={s,D[s]or D[tostring(s):match('%d+')]or false};B[a]=v end
+ if not v[2]then return end
+ hit(t,q)
+end
+local function clear(q)
+ off(q.cns);q.c=nil;q.a={};q.n+=1
+end
+local function bind(q,c)
+ clear(q);q.c=c;local k=q.n
+ local function valid()return on and A[q.p]==q and q.c==c and q.n==k end
+ local function add(a)
+  if not valid()or not a:IsA('Animator')or q.a[a]then return end
+  q.a[a]=true;q.cns[#q.cns+1]=a.AnimationPlayed:Connect(function(t)play(q,t)end)
+ end
+ q.cns[#q.cns+1]=c.DescendantAdded:Connect(add)
+ local h=c:FindFirstChildOfClass('Humanoid');local a=h and h:FindFirstChildOfClass('Animator');if a then add(a)end
+ task.defer(function()
+  if not valid()then return end
+  for j,a in ipairs(c:GetDescendants())do if not valid()then return end;add(a);if j%128==0 then task.wait()end end
+ end)
+end
+local function del(p)local q=A[p];if q then clear(q);off(q.pns);A[p]=nil end end
+local function add(p)
+ if p==L or A[p]then return end
+ local q={p=p,cns={},pns={},a={},n=0};A[p]=q
+ q.pns[1]=p.CharacterAdded:Connect(function(c)bind(q,c)end)
+ q.pns[2]=p.CharacterRemoving:Connect(function()clear(q)end)
+ if p.Character then bind(q,p.Character)end
+end
+function G.Disable()
+ local was=on;on=false;Liquidation.States.AutoParryV2Enabled=false;off(C)
+ for p in pairs(A)do del(p)end
+ table.clear(B)
+ if was then ParryBus.Sync()end
+end
+function G.Enable()
+ if dead then return false end;if on then return true end
+ local r=S:FindFirstChild('Remotes');r=r and r:FindFirstChild('Items');r=r and r:FindFirstChild('Parrying Dagger');Q=r and r:FindFirstChild('parry')
+ assert(Q and Q:IsA('RemoteEvent'),'Parrying Dagger remote is unavailable')
+ on=true;Liquidation.States.AutoParryV2Enabled=true
+ ParryBus.V1.Disable()
+ C[1]=P.PlayerAdded:Connect(add);C[2]=P.PlayerRemoving:Connect(del)
+ for _,p in ipairs(P:GetPlayers())do add(p)end
+ ParryBus.Sync()
+ return true
+end
+function G.IsEnabled()return on end
+function G.GetRange()return R end
+function G.SetRange(r)local value=tonumber(r);if value and value==value then R=math.clamp(value,0,20)end end
+function G.Destroy()if dead then return end;G.Disable();dead=true end
+ParryBus.V2=G
+return G
+end)()
 
 --  FAKE PARRY --
 
@@ -1839,6 +1899,70 @@ local function StopSilentHeal()
         end
     end)
 end
+
+-- HEAL SKILLCHECK RESULT --
+local NoFallSkillcheck = (function()
+    local enabled, installed = false, false
+    local event
+    local function forceSuccess(args)
+        if enabled and isSurvivorTeam() and (args[1] == "fail" or args[1] == "neutral") then
+            args[1], args[2] = "success", 1
+            return true
+        end
+        return false
+    end
+    local function install()
+        if installed then return true end
+        local healing = Liquidation.Services.ReplicatedStorage:FindFirstChild("Remotes")
+        healing = healing and healing:FindFirstChild("Healing")
+        event = healing and healing:FindFirstChild("SkillCheckResultEvent")
+        if not event or not event:IsA("RemoteEvent") then return false end
+        local hooked = false
+        if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+            local oldNamecall
+            local ok, original = pcall(function()
+                return hookmetamethod(game, "__namecall", function(self, ...)
+                    if self == event and getnamecallmethod() == "FireServer" then
+                        local args = table.pack(...)
+                        if forceSuccess(args) then
+                            return oldNamecall(self, table.unpack(args, 1, args.n))
+                        end
+                    end
+                    return oldNamecall(self, ...)
+                end)
+            end)
+            if ok and type(original) == "function" then oldNamecall = original; hooked = true end
+        end
+        if type(hookfunction) == "function" then
+            local oldFireServer
+            local ok, original = pcall(function()
+                return hookfunction(event.FireServer, function(self, ...)
+                    if self == event then
+                        local args = table.pack(...)
+                        if forceSuccess(args) then
+                            return oldFireServer(self, table.unpack(args, 1, args.n))
+                        end
+                    end
+                    return oldFireServer(self, ...)
+                end)
+            end)
+            if ok and type(original) == "function" then oldFireServer = original; hooked = true end
+        end
+        installed = hooked
+        return hooked
+    end
+    local function Enable()
+        if not install() then warn("[Liquidation] No fall skillcheck: remote hooks unavailable"); return false end
+        enabled = true
+        Liquidation.States.NoFallSkillcheckEnabled = true
+        return true
+    end
+    local function Disable()
+        enabled = false
+        Liquidation.States.NoFallSkillcheckEnabled = false
+    end
+    return {Enable = Enable, Disable = Disable, IsEnabled = function() return enabled end}
+end)()
 
 -- NO FALL -- 
 
@@ -3330,38 +3454,27 @@ function Survivor.Init(nxs)
         Default = false
     })
 
-    AutoParryToggle:OnChanged(function(v) 
-        Liquidation.SafeCallback(function()
-            if v then 
-                AutoParry.Enable() 
-            else 
-                AutoParry.Disable() 
-            end 
-        end)
-    end)
-
-    local AutoParryRangeSlider = Tabs.Main:AddSlider("AutoParryRange", {
-        Title = "parry distance",
-        Description = "",
-        Default = 10,
-        Min = 0,
-        Max = 20,
-        Rounding = 2,
-        Callback = function(value)
-            Liquidation.SafeCallback(function()
-                AutoParry.SetRange(value)
-            end)
-        end
-    })
-
-    local ParryCircleToggle = Tabs.Main:AddToggle("ParryCircleVisual", {
-        Title = "Visual Parry Distance",
-        Description = "Shows parry range circle: green = safe, red = killer in range",
+    local AutoParryV2Toggle = Tabs.Main:AddToggle("AutoParryV2", {
+        Title = "AutoParry V2",
+        Description = "Parries nearby attacks through the dagger remote.",
         Default = false
     })
-    ParryCircleToggle:OnChanged(function(v)
+    local function syncParryToggles()
+        if AutoParryToggle.Value ~= AutoParry.IsEnabled() then AutoParryToggle:SetValue(AutoParry.IsEnabled()) end
+        if AutoParryV2Toggle.Value ~= AutoParryV2.IsEnabled() then AutoParryV2Toggle:SetValue(AutoParryV2.IsEnabled()) end
+    end
+    AutoParry.OnChanged = syncParryToggles
+    AutoParryV2.OnChanged = syncParryToggles
+    AutoParryToggle:OnChanged(function(v)
         Liquidation.SafeCallback(function()
-            if v then ParryCircleVisual.Enable() else ParryCircleVisual.Disable() end
+            if v then AutoParry.Enable() else AutoParry.Disable() end
+            syncParryToggles()
+        end)
+    end)
+    AutoParryV2Toggle:OnChanged(function(v)
+        Liquidation.SafeCallback(function()
+            if v then AutoParryV2.Enable() else AutoParryV2.Disable() end
+            syncParryToggles()
         end)
     end)
 
@@ -3442,6 +3555,17 @@ local FastVaultToggle = Tabs.Main:AddToggle("FastVault", {
             else 
                 Gamemode.Disable()
             end
+        end)
+    end)
+
+    local NoFallSkillcheckToggle = Tabs.Main:AddToggle("NoFallSkillcheckHeal", {
+        Title = "No fall skillcheck (heal surv)",
+        Description = "Converts failed or neutral healing checks to success",
+        Default = false
+    })
+    NoFallSkillcheckToggle:OnChanged(function(value)
+        Liquidation.SafeCallback(function()
+            if value then NoFallSkillcheck.Enable() else NoFallSkillcheck.Disable() end
         end)
     end)
 
@@ -3712,8 +3836,10 @@ function Survivor.Cleanup()
     AutoVictoryV2.Disable()
     NoSlowdown.Disable()
     AutoParry.Disable()
+    AutoParryV2.Disable()
     FakeParry.Disable()
     NoFall.Disable()  
+    NoFallSkillcheck.Disable()
     Gamemode.Disable()
     SelfRecovery.Disable()
     ResetAllHealing()
@@ -3743,6 +3869,7 @@ Survivor.AutoVictory = AutoVictory;
 Survivor.AutoVictoryV2 = AutoVictoryV2;
 Survivor.NoSlowdown = NoSlowdown;
 Survivor.AutoParry = AutoParry;
+Survivor.AutoParryV2 = AutoParryV2;
 Survivor.FakeParry = FakeParry;
 Survivor.NoFall = NoFall;
 Survivor.Gamemode = Gamemode;
@@ -4175,7 +4302,6 @@ slider(interactions, "ActionScale", "Action Duration Multiplier", 0.1, 1, 0.35, 
 toggle(attack, "AutoAttack", "Auto Attack Nearby", "Uses a normal attack on a visible survivor in front of you.")
 slider(attack, "AttackRange", "Auto Attack Range", 3, 8, 6)
 toggle(visualsGroup, "Trajectories", "Projectile Trajectories", "Shows predicted spear, chain and flask flight paths.")
-toggle(visualsGroup, "TrapESP", "Bear Trap ESP", "Highlights bear traps through walls.")
 toggle(visualsGroup, "TrapWarning", "Bear Trap Warning", "Warns when a bear trap is close to you.")
 toggle(visualsGroup, "WarningSound", "Threat Warning Sound", "Plays a short alert with threat warnings.")
 end

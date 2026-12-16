@@ -5,7 +5,7 @@ local UIEnvironment = setmetatable({}, {__index = getfenv()})
 local NativeUI = (function()
 local runtimeEnv=getgenv and getgenv()or _G
 if runtimeEnv.LiquidationN4UI then pcall(runtimeEnv.LiquidationN4UI.Destroy)end
-local GUI_VERSION = 'v0.22'
+local GUI_VERSION = 'v0.23'
 local SHOW_LOGO_ON_PC = false
 
 return {Exports={"userInputService","TweenService","Players","RunService","ReplicatedStorage","Workspace","StarterGui","GuiService","LocalPlayer","PlayerGui","GetGuiParent","GuiParent","IsMobileDevice","IS_MOBILE","SHOW_RESTORE_BUTTON","NexusUI","ScriptUnloaded","ScriptConnections","UnloadCallbacks","GuiConnections","TrackGuiConnection","TrackScriptConnection","RegisterUnloadCallback","PRIME_TIER","IS_PREMIUM_USER","Clamp","MAIN_WINDOW_TRANSPARENCY","GUI_BUTTON_TRANSPARENCY","GUI_PANEL_TRANSPARENCY","GUI_OVERLAY_TRANSPARENCY","GUI_DISABLED_TRANSPARENCY","ACCENT","COLOR_WINDOW","COLOR_TOPBAR","COLOR_GROUP","COLOR_CONTROL","COLOR_BORDER","COLOR_TEXT","COLOR_TEXT_DIM","COLOR_ON_ACCENT","ApplyButtonStyle","CreateClickButton","ConnectClick","windowSize","Window","Tabs","currentCloseKey","waitingForKey","SettingsSection","keybindRow","keybindRowCorner","keybindTitle","keybindHint","keybindBadge","keybindBadgeCorner","keybindBadgeStroke","keybindBadgeLabel","UpdateKeybindBadge","SetGUIKey","BeginKeyBinding"},Init=function()
@@ -718,8 +718,8 @@ local function toggle(parent,id,title,y,default)
     local knob=frame(track,2,2,12,12,Color3.fromRGB(83,86,85));knob.Name="ToggleKnob";make("UICorner",knob,{CornerRadius=UDim.new(1,0)})
     local function set(value)
         state[id]=value==true
-        tween(track,{BackgroundColor3=state[id]and Color3.fromRGB(66,69,68)or Color3.fromRGB(50,52,52)})
-        tween(knob,{Position=UDim2.fromOffset(state[id]and 28 or 2,2),BackgroundColor3=state[id]and Color3.fromRGB(220,223,221)or Color3.fromRGB(83,86,85)})
+        tween(track,{BackgroundColor3=state[id]and Color3.fromRGB(57,255,20)or Color3.fromRGB(50,52,52)})
+        tween(knob,{Position=UDim2.fromOffset(state[id]and 28 or 2,2),BackgroundColor3=state[id]and Color3.fromRGB(12,40,15)or Color3.fromRGB(83,86,85)})
         if controlChanged then controlChanged(id,state[id])end
     end
     options[id]={SetValue=set};connect(row.Activated,function()if not options[id].Disabled then set(not state[id])end end);set(default)
@@ -937,43 +937,34 @@ function Window:AddTab(data)
         object.Columns[i]=column
     end
     object.Subtabs={};object.SubtabSections={};object.SubtabStyles={}
-    local useSubtabs=name~='Settings'
+    local useSubtabs=name=='Survivor'or name=='Killer'
     local function category(title)
         local t=title:lower()
         if name=='Survivor'then
-            if t:find('combat',1,true)or t:find('parry',1,true)or t:find('pallet',1,true)then return 'Combat','killer'end
-            if t:find('healing',1,true)or t:find('survival',1,true)or t:find('automation',1,true)or t:find('interaction',1,true)then return 'Support','survivor'end
-            if t:find('movement',1,true)or t:find('attribute',1,true)then return 'Movement','run'end
+            if t:find('combat',1,true)or t:find('parry',1,true)or t:find('pallet',1,true)
+                or t:find('projectile',1,true)or t:find('defense',1,true)or t:find('attack range',1,true)
+                or t=='visual'then return 'Combat','killer'end
+            return 'Support','survivor'
         elseif name=='Killer'then
-            if t:find('combat',1,true)then return 'Combat','killer'end
-            if t:find('commit',1,true)or t:find('map',1,true)then return 'Actions','grid'end
-            if t:find('butcher',1,true)or t=='cure'or t:find('dash',1,true)or t=='veil'or t=='masked'or t:find('power',1,true)or t:find('abysswalker',1,true)then return 'Abilities','bolt'end
-        elseif name=='Items'then
-            if t:find('shield',1,true)or t:find('twist',1,true)or t:find('dagger',1,true)or t:find('parry',1,true)then return 'Combat','killer'end
-            if t:find('healing',1,true)or t:find('bandage',1,true)then return 'Support','survivor'end
-            if t:find('dash',1,true)or t:find('diagnostic',1,true)then return 'Utilities','gear'end
-        elseif name=='Rage'then
-            if t:find('shield',1,true)or t:find('twist',1,true)or t:find('dagger',1,true)or t:find('parry',1,true)or t:find('healing',1,true)or t:find('bandage',1,true)then return 'Items','grid'end
-            if t:find('diagnostic',1,true)then return 'Diagnostics','gear'end
-        elseif name=='Movement'then
-            if t:find('camera',1,true)then return 'Camera','eye'end
-            if t:find('teleport',1,true)or t:find('fly',1,true)then return 'Travel','run'end
-        elseif name=='Visual'then
-            if t:find('skin',1,true)then return 'Skinchanger','style'end
-            if t:find('camera',1,true)or t:find('effect',1,true)then return 'Camera Effects','eye'end
-        elseif name=='ESP'then
-            if t:find('advanced',1,true)or t:find('outline',1,true)then return 'Appearance','palette'end
-            if t:find('perk',1,true)then return 'Perks','star'end
-        elseif name=='Fun'then
-            if t:find('emote',1,true)then return 'Emotes','survivor'end
-            if t:find('fling',1,true)then return 'Physics','bolt'end
-        elseif name=='Configs'then
-            if t:find('theme',1,true)or t:find('interface',1,true)then return 'Appearance','palette'end
+            if t:find('butcher',1,true)or t:find('chain',1,true)or t:find('trap',1,true)
+                or t:find('aiming',1,true)or t:find('cure',1,true)or t:find('dash',1,true)
+                or t:find('veil',1,true)or t:find('masked',1,true)or t:find('power',1,true)
+                or t:find('abysswalker',1,true)then return 'Abilities','bolt'end
+            return 'General','killer'
         end
         return '__main','grid'
     end
     function object:SelectSubtab(title)
+        if useSubtabs and title=='__main'then
+            local preferred=name=='Survivor'and 'Combat'or 'General'
+            title=self.SelectedSubtab and self.Subtabs[self.SelectedSubtab]and self.SelectedSubtab
+                or self.Subtabs[preferred]and preferred or self.FirstSubtab
+            if not title then return false end
+        end
         if title~='__main'and not self.Subtabs[title]then return false end
+        if self.SelectedSubtab~=title then
+            for _,column in ipairs(self.Columns)do column.CanvasPosition=Vector2.zero end
+        end
         self.SelectedSubtab=title
         for _,refresh in pairs(self.SubtabStyles)do refresh()end
         for _,section in ipairs(self.SubtabSections)do section.Frame.Visible=section.Subtab==title end
@@ -999,6 +990,7 @@ function Window:AddTab(data)
             if groupTitle~='__main'and not self.Subtabs[groupTitle]then
                 sidebarChildren[name]=sidebarChildren[name]or {}
                 local list=sidebarChildren[name]
+                self.FirstSubtab=self.FirstSubtab or groupTitle
                 local container=sidebarGroups[name]
                 if not container then
                     container=make('CanvasGroup',nav,{Name='Subtabs_'..name,Size=UDim2.new(1,0,0,0),BackgroundTransparency=1,GroupTransparency=1,ClipsDescendants=true,Visible=false,LayoutOrder=tabs[name].LayoutOrder+1})
