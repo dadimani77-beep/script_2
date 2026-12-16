@@ -612,6 +612,18 @@ HealingGroup:CreateToggle({
     end,
 });
 
+HealingGroup:CreateToggle({
+    Name = `No fall skillcheck (heal surv)`,
+    Default = false,
+    Callback = function(value)
+        if value then
+            assert(SurvivorModule.NoFallSkillcheck.Enable(), `No fall skillcheck is unavailable`)
+        else
+            SurvivorModule.NoFallSkillcheck.Disable()
+        end
+    end,
+});
+
 local RecoveryToggle
 RecoveryToggle = HealingGroup:CreateToggle({
     Name = `Self Recovery (Experimental)`,
@@ -1380,6 +1392,45 @@ do
     end})
     group:CreateButton({Name = 'Restore Item Appearance', Callback = function()
         if selectedItem then changer.Select(selectedItem, nil);skinDropdown:Set(nil)end
+    end})
+end
+
+do
+    local changer = VisualModule.KillerSkinchanger
+    local group = VisualTab:CreateGroup({Name = 'Killer Skinchanger', Column = 'Right'})
+    local killerDropdown, skinDropdown, selectedKiller, refreshing
+    local status = group:CreateLabel({Text = 'Select a Killer and skin.'})
+    changer.SetStatusCallback(function(value)status:SetDesc(value)end)
+    group:CreateToggle({
+        Name = 'Killer Skinchanger',
+        Description = 'Shows any Killer skin locally while playing Killer.',
+        Default = false,
+        Callback = function(value)if value then changer.Enable()else changer.Disable()end end
+    })
+    local function selectKiller(value)
+        selectedKiller = value
+        if not skinDropdown then return end
+        refreshing = true
+        skinDropdown:Refresh(changer.GetSkins(value))
+        skinDropdown:Set(changer.GetChoice(value))
+        refreshing = false
+    end
+    killerDropdown = group:CreateCombobox({Name = 'Killer', Options = changer.GetKillers(), Callback = selectKiller})
+    skinDropdown = group:CreateCombobox({
+        Name = 'Killer Skin', Options = {},
+        Callback = function(value)if selectedKiller and not refreshing then changer.Select(selectedKiller,value)end end
+    })
+    group:CreateButton({Name = 'Refresh Killer Skins', Callback = function()
+        refreshing = true
+        local previous = selectedKiller
+        killerDropdown:Refresh(changer.GetKillers())
+        killerDropdown:Set(previous)
+        refreshing = false
+        selectKiller(previous)
+        changer.Refresh()
+    end})
+    group:CreateButton({Name = 'Restore Killer Appearance', Callback = function()
+        if selectedKiller then changer.Select(selectedKiller,nil);skinDropdown:Set(nil)end
     end})
 end
 

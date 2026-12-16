@@ -1787,6 +1787,138 @@ Visual.ItemSkinchanger = (function()
     return api
 end)()
 
+Visual.KillerSkinchanger = (function()
+    local api, player = {}, Liquidation.Player
+    local rs = Liquidation.Services.ReplicatedStorage
+    local run = Liquidation.Services.RunService
+    local root = rs:FindFirstChild('Killers')
+    local names = {'Head','Torso','Left Arm','Right Arm','Left Leg','Right Leg'}
+    local enabled, killer, skin, model, character, source, connection = false
+    local map, hidden, callback, status = {}, {}, nil, 'Select a Killer and skin.'
+    local key = 'LiquidationKillerSkinVisual'
+    local function setStatus(value)
+        if status == value then return end
+        status = value
+        if callback then callback(value)end
+    end
+    local function folder(name)
+        local entry = root and root:FindFirstChild(name or '')
+        return entry and entry:FindFirstChild('Skins')
+    end
+    local function clear()
+        if connection then connection:Disconnect();connection = nil end
+        for part, value in pairs(hidden)do if part.Parent then part.LocalTransparencyModifier = value end end
+        table.clear(hidden);table.clear(map)
+        if model then model:Destroy();model = nil end
+        character, source = nil, nil
+    end
+    local function hide(part)
+        if not part:IsA('BasePart')then return end
+        if hidden[part] == nil then hidden[part] = part.LocalTransparencyModifier end
+        part.LocalTransparencyModifier = 1
+    end
+    local function build(c, template)
+        local copy = template:Clone()
+        if not copy then return false end
+        local src, dst = {}, {}
+        for _, name in ipairs(names)do
+            src[name] = copy:FindFirstChild(name)
+            dst[name] = c:FindFirstChild(name)
+            if not src[name] or not dst[name]then copy:Destroy();return false end
+        end
+        for _, object in ipairs(copy:GetDescendants())do
+            if object:IsA('BaseScript')or object:IsA('ModuleScript')then object:Destroy()end
+        end
+        local humanoid = copy:FindFirstChildOfClass('Humanoid')
+        if humanoid then humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end
+        for _, part in ipairs(copy:GetDescendants())do
+            if part:IsA('BasePart')then
+                local name, offset, distance = nil, nil, math.huge
+                for _, joint in ipairs(part:GetChildren())do
+                    if joint:IsA('JointInstance')and joint.Part0 == part and joint.Part1 and dst[joint.Part1.Name]then
+                        name, offset = joint.Part1.Name, joint.C1 * joint.C0:Inverse()
+                        break
+                    end
+                end
+                if not name then
+                    for _, anchor in ipairs(names)do
+                        local d = (part.Position - src[anchor].Position).Magnitude
+                        if part == src[anchor]then name = anchor;break end
+                        if d < distance then name, distance = anchor, d end
+                    end
+                    offset = src[name].CFrame:ToObjectSpace(part.CFrame)
+                end
+                map[#map+1] = {Part = part, Target = dst[name], Offset = offset}
+                part.Anchored, part.CanCollide, part.CanTouch, part.CanQuery, part.CastShadow = true, false, false, false, false
+                part.LocalTransparencyModifier = 0
+                if part.Name == 'HumanoidRootPart' then part.Transparency = 1 end
+            end
+        end
+        model = copy;model.Name = 'LiquidationKillerSkin';model.Parent = workspace.CurrentCamera
+        character, source = c, template
+        for _, part in ipairs(c:GetDescendants())do hide(part)end
+        connection = c.DescendantAdded:Connect(hide)
+        return true
+    end
+    local function step()
+        if not enabled then return end
+        local c = player.Character
+        local team = player.Team
+        local isKiller = c and (c:HasTag('Killer') or team and team.Name:lower():find('killer',1,true))
+        local skins = folder(killer)
+        local choice = skins and skins:FindFirstChild(skin or '')
+        local template = choice and choice:FindFirstChild('Model')
+        if not isKiller or not template or not workspace.CurrentCamera then
+            if model then clear()end
+            setStatus(not template and 'Select a Killer and skin.' or 'Waiting for Killer character.')
+            return
+        end
+        if character ~= c or source ~= template or not model or not model.Parent then
+            clear()
+            local ok, applied = pcall(build, c, template)
+            if not ok or not applied then clear();setStatus('This skin could not be shown.');return end
+            setStatus('Applied '..killer..' / '..skin..' locally.')
+        end
+        if model.Parent ~= workspace.CurrentCamera then model.Parent = workspace.CurrentCamera end
+        for _, item in ipairs(map)do
+            if item.Part.Parent and item.Target.Parent then item.Part.CFrame = item.Target.CFrame * item.Offset end
+        end
+        for part in pairs(hidden)do if part.Parent then part.LocalTransparencyModifier = 1 end end
+    end
+    function api.GetKillers()
+        local result = {}
+        if root then for _, entry in ipairs(root:GetChildren())do if entry:FindFirstChild('Skins')then result[#result+1] = entry.Name end end end
+        table.sort(result);return result
+    end
+    function api.GetSkins(name)
+        local result, skins = {}, folder(name)
+        if skins then for _, entry in ipairs(skins:GetChildren())do if entry:FindFirstChild('Model')then result[#result+1] = entry.Name end end end
+        table.sort(result,function(a,b)if a == 'DefaultSkin'then return b ~= 'DefaultSkin'end;if b == 'DefaultSkin'then return false end;return a < b end)
+        return result
+    end
+    function api.GetChoice(name)return name == killer and skin or nil end
+    function api.Select(name, value)
+        local skins = folder(name)
+        if not skins or value and not (skins:FindFirstChild(value)and skins[value]:FindFirstChild('Model'))then return false end
+        killer, skin = name, value
+        if enabled then clear();step()end
+        return true
+    end
+    function api.Refresh()if enabled then clear();step()end end
+    function api.Enable()
+        if enabled then return true end
+        enabled = true
+        run:BindToRenderStep(key,Enum.RenderPriority.Camera.Value+2,step)
+        step();return true
+    end
+    function api.Disable()
+        if enabled then run:UnbindFromRenderStep(key)end
+        enabled = false;clear();setStatus('Original appearance restored.')
+    end
+    function api.SetStatusCallback(fn)callback = fn;if fn then fn(status)end end
+    return api
+end)()
+
 Visual.VeilSpear=(function()
     local api={Enabled=false,Color=Color3.fromRGB(180,204,223)}
     local services=Liquidation.Services
@@ -2001,6 +2133,7 @@ end)()
 
 function Visual.Cleanup()
     Visual.VeilSpear.SetEnabled(false)
+    Visual.KillerSkinchanger.Disable()
     Visual.ItemSkinchanger.Disable()
     Visual.ItemSkinchanger.SetStatusCallback(nil)
     Visual.KillerAttackRadius.Disable()

@@ -3553,17 +3553,6 @@ local FastVaultToggle = Tabs.Main:AddToggle("FastVault", {
         end)
     end)
 
-    local NoFallSkillcheckToggle = Tabs.Main:AddToggle("NoFallSkillcheckHeal", {
-        Title = "No fall skillcheck (heal surv)",
-        Description = "Converts failed or neutral healing checks to success",
-        Default = false
-    })
-    NoFallSkillcheckToggle:OnChanged(function(value)
-        Liquidation.SafeCallback(function()
-            if value then NoFallSkillcheck.Enable() else NoFallSkillcheck.Disable() end
-        end)
-    end)
-
     local InstantHealToggle = Tabs.Main:AddToggle("InstantHeal", {
         Title = "Instant Heal", 
         Description = "instant treatment", 
@@ -3867,6 +3856,7 @@ Survivor.AutoParry = AutoParry;
 Survivor.AutoParryV2 = AutoParryV2;
 Survivor.FakeParry = FakeParry;
 Survivor.NoFall = NoFall;
+Survivor.NoFallSkillcheck = NoFallSkillcheck;
 Survivor.Gamemode = Gamemode;
 Survivor.SelfRecovery = SelfRecovery;
 Survivor.GateTool = GateTool;
