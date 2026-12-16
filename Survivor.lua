@@ -1065,14 +1065,21 @@ function ParryBus.Sync()
   if type(g)=='table'and g.OnChanged then g.OnChanged()end
  end
 end
-local PIDS={['84926129581106']=true,['123782306962803']=true,['81963230963908']=true,['111427918159250']=true,
+local ParryDetect={['84926129581106']=true,['123782306962803']=true,['81963230963908']=true,['111427918159250']=true,
 ['129626174716003']=true,['138606330835999']=true,['113691709436161']=true,['132549827448757']=true,
 ['117042998468241']=true,['104540716539347']=true,['79310600168078']=true,['93902163029544']=true,
 ['125430111937587']=true,['106859061030976']=true,['100014992013740']=true,['109126228335696']=true,
 ['105374834496520']=true,['111920872708571']=true,['115244153053858']=true,['135002183282873']=true,
 ['111471189402744']=true,['127417297154354']=true,['81877269249538']=true}
-for id in pairs(table.clone(PIDS))do
- PIDS['rbxassetid://'..id]=true;PIDS['http://www.roblox.com/asset/?id='..id]=true;PIDS['https://www.roblox.com/asset/?id='..id]=true
+for id in pairs(table.clone(ParryDetect))do
+ ParryDetect['rbxassetid://'..id]=true;ParryDetect['http://www.roblox.com/asset/?id='..id]=true;ParryDetect['https://www.roblox.com/asset/?id='..id]=true
+end
+local ParryCache=setmetatable({},{__mode='k'})
+function ParryDetect.Match(t)
+ local a=t.Animation;if not a then return false end
+ local s=a.AnimationId;local v=ParryCache[a]
+ if not v or v[1]~=s then v={s,ParryDetect[s]or ParryDetect[tostring(s):match('%d+')]or false};ParryCache[a]=v end
+ return v[2]
 end
 local ParryInput=(function()
 local P=game:GetService('Players')
@@ -1150,9 +1157,7 @@ local PI=ParryInput
 local R,F=7,math.cos(math.rad(85))
 local P=game:GetService('Players')
 local L=P.LocalPlayer
-local D=PIDS
 local A,C,G={},{},{}
-local B=setmetatable({},{__mode='k'})
 local on,dead=false,false
 local function off(c)for _,v in ipairs(c)do v:Disconnect()end;table.clear(c)end
 local function hit(t,q)
@@ -1168,10 +1173,7 @@ local function hit(t,q)
  return(d.Magnitude<.01 or f.Magnitude>.01 and f.Unit:Dot(d.Unit)>=F)and PI.click()or false
 end
 local function play(q,t)
- local a=t.Animation;if not a then return end
- local s=a.AnimationId;local v=B[a]
- if not v or v[1]~=s then v={s,D[s]or D[tostring(s):match('%d+')]or false};B[a]=v end
- if not v[2]then return end
+ if not ParryDetect.Match(t)then return end
  hit(t,q)
 end
 local function clear(q)
@@ -1203,7 +1205,6 @@ function G.Disable()
  Liquidation.States.AutoParryEnabled=false
  local was=on;on=false;PI.reset();off(C)
  for p in pairs(A)do del(p)end
- table.clear(B)
  if was then ParryBus.Sync()end
 end
 function G.Enable()
@@ -1229,9 +1230,7 @@ local S=game:GetService('ReplicatedStorage')
 local P=game:GetService('Players')
 local L=P.LocalPlayer
 local Q
-local D=PIDS
 local A,C,G={},{},{}
-local B=setmetatable({},{__mode='k'})
 local on,dead=false,false
 local function off(c)for _,v in ipairs(c)do v:Disconnect()end;table.clear(c)end
 local function fire()
@@ -1251,10 +1250,7 @@ local function hit(t,q)
  return(d.Magnitude<.01 or f.Magnitude>.01 and f.Unit:Dot(d.Unit)>=F)and fire()or false
 end
 local function play(q,t)
- local a=t.Animation;if not a then return end
- local s=a.AnimationId;local v=B[a]
- if not v or v[1]~=s then v={s,D[s]or D[tostring(s):match('%d+')]or false};B[a]=v end
- if not v[2]then return end
+ if not ParryDetect.Match(t)then return end
  hit(t,q)
 end
 local function clear(q)
@@ -1285,7 +1281,6 @@ end
 function G.Disable()
  local was=on;on=false;Liquidation.States.AutoParryV2Enabled=false;off(C)
  for p in pairs(A)do del(p)end
- table.clear(B)
  if was then ParryBus.Sync()end
 end
 function G.Enable()
