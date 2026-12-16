@@ -659,53 +659,16 @@ local definitions = {
 {"Butcher","Chain","ChainCooldown","[Experimental] Fast Chain Recast","Reduces the wait between chain throws and recasts."},
 {"Butcher","Chain","ChainNoThrowSlow","[Experimental] No Chain Throw Recovery","Removes the local slow after throwing or missing a chain."},
 {"Butcher","Chain","ChainNoSlow","[Experimental] No Chain Movement Slow","Keeps your movement speed while a chain is active."},
-{"Butcher","Chain","ChainMelee","[Experimental] Melee While Tethered","Allows local melee input during a chain action."},
 {"Butcher","Chain","ChainRange","[Experimental] Extended Chain Range","Increases the local chain flight distance."},
 {"Butcher","Chain","ChainSpeed","[Experimental] Faster Chain Projectile","Increases the local chain projectile speed."},
 {"Butcher","Chain","ChainHitbox","[Experimental] Wider Chain Hitbox","Widens local chain contact detection."},
 {"Butcher","Chain","ChainAngle","[Experimental] Chain Angle Unlock","Allows a wider chain aiming angle."},
 {"Butcher","Aiming","ChainAim","Chain Aim Assist","Hold right mouse to lead a visible survivor with your chain."},
-{"Butcher","Traps","TrapDistance","[Experimental] Distant Trap Placement","Moves the trap placement preview farther ahead."},
-{"Butcher","Traps","TrapSlopes","[Experimental] Trap Slope Unlock","Allows local placement previews on steeper surfaces."},
-{"Butcher","Traps","TrapNearHooks","[Experimental] Trap Near Hooks","Removes the local hook clearance restriction."},
-{"Butcher","Traps","TrapOverlap","[Experimental] Trap Player Clearance","Removes the local player clearance restriction."},
-{"Survivor","Auto Parry","NativeAutoParry","Auto Parry","Parries detected nearby killer windups and swings."},
-{"Survivor","Auto Parry","AutoParryV2","AutoParry V2","Parries nearby attacks through the dagger remote."},
-{"Items","Parrying Dagger","DaggerLowHealth","[Experimental] Low Health Parry","Allows local parry attempts at low health."},
-{"Items","Parrying Dagger","DaggerSilence","[Experimental] Parry While Silenced","Allows local parry attempts while silenced."},
 {"Items","Healing","AutoBandage","Auto Use Bandage","Starts your equipped bandage when your health drops."},
 {"Items","Healing","BandageLowHealth","[Experimental] Low Health Bandage","Allows bandage use below the normal local health threshold."},
 {"Items","Healing","AutoAdrenaline","[Experimental] Auto Adrenaline Shot","Attempts to use your equipped shot when health is low."},
-{"Items","Gate","GateCooldown","[Experimental] Gate No Cooldown","Shortens the local wait after using or cancelling Gate."},
-{"Items","Gate","GateCast","[Experimental] Instant Gate Cast","Shortens the local Gate activation hold."},
-{"Items","Gate","GateLowHealth","[Experimental] Low Health Gate","Allows local Gate attempts at low health."},
-{"Items","Twist of Fate","TwistJamRecovery","[Experimental] Fast Twist Unjam","Shortens local recovery after a jam."},
-{"Items","Twist of Fate","TwistEmptyRecovery","[Experimental] Fast Empty Recovery","Shortens local recovery after an empty shot."},
-{"Items","Twist of Fate","TwistNoAntiheal","[Experimental] No Twist Antiheal","Removes the local antiheal duration requested after a jam."},
 {"Items","Riot Shield","ShieldHitbox","[Experimental] Shield Contact Range","Enlarges local killer contact detection during a shield rush."},
-{"Items","Shadow Clone","AutoShadowClone","[Experimental] Panic Shadow Clone","Attempts to use your equipped clone when a killer gets close."},
-{"Survivor","Automation","AutoRepair","Auto Start Repair","Starts repairing when a valid generator point is close."},
-{"Survivor","Automation","AutoHeal","Auto Heal Nearby","Starts healing a valid nearby teammate."},
-{"Survivor","Automation","AutoUnhook","Auto Rescue Nearby","Starts rescuing a nearby hooked teammate."},
-{"Survivor","Automation","AutoExit","Auto Open Exit","Starts opening a nearby available exit."},
-{"Survivor","Automation","AutoEventPickup","Auto Collect Nearby Pumpkins","Collects a nearby pumpkin when an interaction is available."},
-{"Survivor","Automation","StopRepairThreat","Stop Repair Near Killer","Stops repairing when a visible killer gets close."},
-{"Survivor","Automation","StopHealThreat","Stop Healing Near Killer","Stops healing when a visible killer gets close."},
-{"Survivor","Pallet Assist","SmartPallet","Smart Auto Pallet","Drops a valid nearby pallet when a visible killer gets close."},
-{"Survivor","Pallet Assist","PalletOnSwing","Pallet Only During Attack","Waits for a detected killer swing before dropping a pallet."},
-{"Survivor","Pallet Assist","PalletLead","[Experimental] Early Pallet Drop","Extends local pallet anticipation and reduces stun arming delay."},
-{"Rage","Interaction Tuning","InteractionNoLOS","[Experimental] Nearby Interaction Through Walls","Skips local sight checks for close interaction points."},
-{"Rage","Interaction Tuning","HealWhileMoving","[Experimental] Heal Movement Tolerance","Raises the local movement limit for healing interactions."},
-{"Rage","Interaction Tuning","FastEventPickup","[Experimental] Fast Event Pickup","Shortens local gift and pumpkin interaction holds."},
-{"Rage","Interaction Tuning","VaultInputBuffer","Vault Input Buffer","Keeps vault input buffered for longer."},
-{"Rage","Interaction Tuning","LocalActionLocks","[Experimental] Local Action Lock Bypass","Allows local interaction attempts during supported action locks."},
-{"Killer","Combat Tuning","KillerRecovery","[Experimental] Fast Successful Hit Recovery","Shortens local recovery after supported successful attacks."},
-{"Killer","Combat Tuning","KillerMoveCooldown","[Experimental] Fast Ability Recovery","Shortens local ability cooldown timers."},
-{"Killer","Combat Tuning","KillerAttackLock","[Experimental] No Attack Input Lock","Removes the local wait before another attack input."},
-{"Killer","Combat Tuning","FastKillerAlignment","[Experimental] Fast Action Alignment","Moves into nearby interaction positions faster."},
-{"Killer","Combat Tuning","HookReach","[Experimental] Extended Hook Detection","Finds hook interaction points from farther away."},
 {"Killer","Cure","FlaskAim","Cure Flask Aim Assist","Hold right mouse to lead a visible survivor along the flask arc."},
-{"Killer","Cure","FlaskHighArc","Flask High Arc","Uses the higher flask trajectory while flask aim assist is active."},
 }
 function X.CreateUI(window)
 local tabs, sections, sectionCount = {}, {}, 0
@@ -736,16 +699,7 @@ end
 slider("Butcher","Chain","ChainRange","Chain Flight Range",50,200)
 slider("Butcher","Chain","ChainSpeed","Chain Projectile Speed",140,400)
 slider("Butcher","Chain","ChainRadius","Chain Contact Radius",1,8,1)
-slider("Butcher","Traps","TrapDistance","Trap Placement Distance",2,16,1)
 slider("Items","Riot Shield","ShieldRadius","Shield Hitbox Multiplier",1,3,1)
-slider("Items","Healing","HealThreshold","Auto Item Health Percent",30,100)
-slider("Survivor","Automation","AutoRange","Automation Distance",2,10,1)
-slider("Survivor","Automation","ThreatStopRange","Stop Action Threat Distance",6,24,1)
-slider("Survivor","Pallet Assist","DodgeRadius","Pallet Threat Distance",4,14,1)
-slider("Butcher","Aiming","AimRange","Projectile Aim Range",20,180)
-slider("Butcher","Aiming","AimFov","Projectile Aim FOV",40,400)
-slider("Butcher","Aiming","AimSmooth","Projectile Aim Smoothness",3,30)
-slider("Killer","Combat Tuning","RecoveryScale","Recovery Time Multiplier",0.02,1,2)
 group("Rage","Diagnostics"):CreateButton({Name = "Refresh Module Contexts", Description = "Refreshes supported item and action controllers.", Callback = function() scanContexts(true) end})
 group("Rage","Diagnostics"):CreateButton({Name = "Disable New Features", Description = "Turns off the added features and restores their changes.", Callback = function()
 for key in pairs(X.Flags) do X.Set(key, false); if options[key] then options[key]:Set(false) end end
@@ -1031,8 +985,6 @@ X.NativeCommits=(function()
         local killer=window:CreateTab({Name='Killer'}):CreateGroup({Name='Generator Commit',Column='Right'})
         killer:CreateToggle({Name='Fast Generator Break Commit',Default=false,Description='Sends an early Break marker for the active generator action.',Callback=function(on)N.Set('FastBreak',on)end})
         local twist=window:CreateTab({Name='Items'}):CreateGroup({Name='Twist Outcome',Column='Right'})
-        twist:CreateToggle({Name='Twist Outcome Preview',Default=false,Callback=function(on)N.Set('Preview',on)end})
-        twist:CreateCombobox({Name='Preview Charge Step',Options={'Current charge','Step 1','Step 2','Step 3'},Default='Current charge',Callback=function(value)N.PreviewStep=value or 'Current charge'end})
         twist:CreateToggle({Name='Twist Jam Guard',Default=false,Description='Blocks a predicted jam before shootNow sends the request.',Callback=function(on)N.Set('JamGuard',on)end})
         statusLabel=twist:CreateLabel({Text=status})
     end
@@ -1283,31 +1235,18 @@ X.NativeOverrides=(function()
             g:CreateSlider({Name=title,Min=low,Max=high,Default=O[key],Rounding=rounding or 0,Callback=function(value)if finite(value)then O[key]=math.clamp(value,low,high);O.Refresh()end end})
         end
         local twist=group('Items','Twist Outcome')
-        toggle(twist,'TwistCharge','Twist Charge Override','Sets the outgoing Fire charge step to 3.')
         local actions=group('Killer','Action Commits')
-        toggle(actions,'PalletCommit','Fast Pallet Break Commit','Commits the confirmed active pallet action early.')
-        labels.PalletCommit=actions:CreateLabel({Text='Uses the current interaction ID and action token.'})
         toggle(actions,'CarrySkip','Carry Animation Skip','Sends CarryAnimDone with the received carry token.')
         labels.CarrySkip=actions:CreateLabel({Text='Waiting for an enabled carry action.'})
         local camera=group('Visual','Camera Effects')
         toggle(camera,'CameraBlock','Selective Camera Effect Block','Filters only the onCamShake callback.')
         labels.CameraBlock=camera:CreateLabel({Text='Other listeners remain connected.'})
         local shield=group('Items','Riot Shield')
-        toggle(shield,'ShieldEndlag','Shield Endlag Override','Changes local recovery speed and duration.')
-        labels.ShieldEndlag=shield:CreateLabel({Text='Applies to the loaded shield controller.'})
-        slider(shield,'EndlagSpeed','Shield Endlag Speed',1,30)
-        slider(shield,'EndlagTime','Shield Endlag Duration',.05,2,2)
         toggle(shield,'ShieldFacing','Shield Contact Faces Killer','Rotates the local contact box toward the nearest Killer.')
         local dash=group('Killer','Hidden Dash')
-        toggle(dash,'DashTime','[Experimental] Override Dash Time Stop','Extends the local finished stop within a bounded extra window.')
-        toggle(dash,'DashCollision','[Experimental] Override Dash Collision Stop','Delays blocked stops; death, stun and cancellation still stop the dash.')
-        slider(dash,'DashExtension','Dash Extra Window',.05,.5,2)
         local flask=group('Killer','Cure')
         toggle(flask,'FlaskSilent','Flask Silent Aim','Ballistic lead for unambiguous ThrowFlask origin/direction requests.')
         labels.FlaskSilent=flask:CreateLabel({Text='Requires an outgoing (origin, unit direction) request; other schemas are left unchanged.'})
-        local interactions=group('Survivor','Interactions')
-        toggle(interactions,'UnhookTime','Local Unhook Time Override','Changes the local UNHOOK_DURATION configuration.')
-        slider(interactions,'UnhookTime','Unhook Hold Duration',.1,3,2)
     end
     function O.Cleanup()
         if disposed then return end

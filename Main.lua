@@ -225,116 +225,6 @@ Liquidation.Connections.Motion = RunService.Heartbeat:Connect(function(dt)
     if math.abs(value - goal) < 0.05 then value = goal end
     humanoid.WalkSpeed, Motion.LastApplied = value, value
 end)
-local TeleportGuard = {Enabled = true, Character = Player.Character, Born = os.clock(), Hooked = {}, Records = {}, NextScan = 0}
-Liquidation.TeleportGuard = TeleportGuard
-function TeleportGuard:ShouldBlock(frame, character)
-    if not self.Enabled or character ~= Player.Character or typeof(frame) ~= "CFrame" then return false end
-    if self.Character ~= character then self.Character, self.Born = character, os.clock(); return false end
-    if not character or os.clock() - self.Born < 2 or Motion:IsBlocked(character) then return false end
-    local role = Player.Team and Player.Team.Name:lower() or ""
-    if role:find("spectator", 1, true) or role == "" then return false end
-    local active = Motion.Fly
-    for _, request in pairs(Motion.Requests) do
-        if not request.Role or role:find(request.Role, 1, true) then active = true; break end
-    end
-    if not active then return false end
-    local root = character:FindFirstChild("HumanoidRootPart")
-    if not root then return false end
-    local distance = (root.Position - frame.Position).Magnitude
-    return finite(distance) and distance > 0.05 and distance <= 128
-end
-local teleport = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("Teleport")
-if teleport and teleport:IsA("RemoteEvent") then
-    Liquidation.Connections.MotionCorrection = teleport.OnClientEvent:Connect(function(frame, character)
-        if TeleportGuard:ShouldBlock(frame, character) then return end
-        if character ~= Player.Character or typeof(frame) ~= "CFrame" then return end
-        local root = character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid then return end
-        local distance = (root.Position - frame.Position).Magnitude
-        if distance > 2 and distance < 32 and (Motion.Fly or Motion.LastMovedAt and os.clock() - Motion.LastMovedAt < 0.5) then
-            local baseline = Motion:BaseSpeed(character, humanoid)
-            Motion.CorrectionCap = math.max(baseline, (Motion.Goal or humanoid.WalkSpeed) * 0.75)
-            Motion.FlyScale = math.max(0.15, (Motion.FlyScale or 1) * 0.65)
-        end
-        Motion.PauseUntil = os.clock() + 0.75
-        Motion.LastApplied = nil
-    end)
-end
-if teleport and teleport:IsA("RemoteEvent") then
-    local signal = teleport.OnClientEvent
-    local wrapClosure = newcclosure or function(callback) return callback end
-    local function filtered(callback)
-        return function(...)
-            if TeleportGuard:ShouldBlock(...) then return end
-            return callback(...)
-        end
-    end
-    local proxy = {}
-    function proxy:Connect(callback) return signal:Connect(filtered(callback)) end
-    function proxy:ConnectParallel(callback) return signal:ConnectParallel(filtered(callback)) end
-    function proxy:Once(callback) return signal:Once(filtered(callback)) end
-    function proxy:Wait()
-        while true do
-            local args = table.pack(signal:Wait())
-            if not TeleportGuard:ShouldBlock(table.unpack(args, 1, args.n)) then return table.unpack(args, 1, args.n) end
-        end
-    end
-    if type(hookmetamethod) == "function" then
-        local originalIndex
-        local wrappedIndex = wrapClosure(function(object, key)
-            if object == teleport and key == "OnClientEvent" then return proxy end
-            return originalIndex(object, key)
-        end)
-        local ok, original = pcall(hookmetamethod, game, "__index", wrappedIndex)
-        if ok and type(original) == "function" then
-            originalIndex = original
-            restores[#restores + 1] = function()
-                if type(getrawmetatable) == "function" then
-                    local mt = getrawmetatable(game)
-                    if mt and mt.__index == wrappedIndex then hookmetamethod(game, "__index", originalIndex) end
-                end
-            end
-        end
-    end
-    function TeleportGuard:Scan()
-        if type(getconnections) ~= "function" or type(hookfunction) ~= "function" then return end
-        local ok, connections = pcall(getconnections, signal)
-        if not ok or type(connections) ~= "table" then return end
-        for _, connection in ipairs(connections) do
-            local readable, callback = pcall(function() return connection.Function end)
-            if readable and type(callback) == "function" and not self.Hooked[callback] then
-                local original
-                local wrapped = wrapClosure(function(...)
-                    if TeleportGuard:ShouldBlock(...) then return end
-                    return original(...)
-                end)
-                local hooked, previous = pcall(hookfunction, callback, wrapped)
-                if hooked and type(previous) == "function" then
-                    original = previous
-                    self.Hooked[callback] = true
-                    self.Records[#self.Records + 1] = {Function = callback, Original = previous}
-                end
-            end
-        end
-    end
-    TeleportGuard:Scan()
-    Liquidation.Connections.TeleportGuard = RunService.Heartbeat:Connect(function()
-        if os.clock() >= TeleportGuard.NextScan then
-            TeleportGuard.NextScan = os.clock() + 2
-            TeleportGuard:Scan()
-        end
-    end)
-    LiquidationLib:RegisterUnloadCallback(function()
-        TeleportGuard.Enabled = false
-        for index = #TeleportGuard.Records, 1, -1 do
-            local item = TeleportGuard.Records[index]
-            pcall(hookfunction, item.Function, item.Original)
-        end
-        table.clear(TeleportGuard.Records)
-    end)
-end
-
 LiquidationLib:RegisterUnloadCallback(function() Motion:Restore(); table.clear(Motion.Requests) end)
 local cachedAttack, cachedAttackCharacter, nextAttackSearch
 local function upvalues(fn)
@@ -472,17 +362,6 @@ local MovementGroup = SurvivorTab:CreateGroup({
     Column = `Left`,
 });
 
-local InvisibilityToggle
-InvisibilityToggle = MovementGroup:CreateToggle({
-    Name = `Invisibility (Test)`,
-    Default = false,
-    Callback = function(value)
-        if value then SurvivorModule.Invisibility.Enable() else SurvivorModule.Invisibility.Disable() end
-    end,
-});
-SurvivorModule.Invisibility.OnChanged = function(value)
-    if InvisibilityToggle and InvisibilityToggle.Value ~= value then InvisibilityToggle:Set(value) end
-end
 
 MovementGroup:CreateToggle({
     Name = `No Slowdown`,
@@ -557,21 +436,7 @@ local VictoryGroup = SurvivorTab:CreateGroup({
     Column = `Right`,
 });
 
-VictoryGroup:CreateToggle({
-    Name = `Auto Victory`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.AutoVictory.Enable() else SurvivorModule.AutoVictory.Disable() end;
-    end,
-});
 
-VictoryGroup:CreateToggle({
-    Name = `Auto Victory V2`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.AutoVictoryV2.Enable() else SurvivorModule.AutoVictoryV2.Disable() end;
-    end,
-});
 
 VictoryGroup:CreateToggle({
     Name = `Gate Tool`,
@@ -596,21 +461,7 @@ HealingGroup:CreateToggle({
     end,
 });
 
-HealingGroup:CreateToggle({
-    Name = `Instant Heal`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.StartInstantHeal() else SurvivorModule.StopInstantHeal() end;
-    end,
-});
 
-HealingGroup:CreateToggle({
-    Name = `Silent Heal`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.StartSilentHeal() else SurvivorModule.StopSilentHeal() end;
-    end,
-});
 
 HealingGroup:CreateToggle({
     Name = `No fall skillcheck (heal surv)`,
@@ -624,22 +475,6 @@ HealingGroup:CreateToggle({
     end,
 });
 
-local RecoveryToggle
-RecoveryToggle = HealingGroup:CreateToggle({
-    Name = `Self Recovery (Experimental)`,
-    Description = `Uses native recovery while downed and stationary`,
-    Default = false,
-    Callback = function(value)
-        if value then
-            if not SurvivorModule.SelfRecovery.Enable() and RecoveryToggle then RecoveryToggle:Set(false) end
-        else SurvivorModule.SelfRecovery.Disable() end
-    end,
-})
-local RecoveryStatus = HealingGroup:CreateLabel({Text = `Recovery: OFF`})
-SurvivorModule.SelfRecovery.OnStatusChanged = function(value) RecoveryStatus:SetDesc("Recovery: " .. value) end
-SurvivorModule.SelfRecovery.OnChanged = function(value)
-    if RecoveryToggle and RecoveryToggle.Value ~= value then RecoveryToggle:Set(value) end
-end
 
 --// ── Generators ── //--
 local GeneratorGroup = SurvivorTab:CreateGroup({
@@ -682,7 +517,6 @@ local AttrGroup = SurvivorTab:CreateGroup({
     Column = `Right`,
 });
 
-AttrGroup:CreateSeparator({Text = `Speed`});
 
 AttrGroup:CreateToggle({
     Name = `Speed Vault`,
@@ -704,25 +538,7 @@ AttrGroup:CreateSlider({
     end,
 });
 
-AttrGroup:CreateToggle({
-    Name = `Speed Hack`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.SpeedHackAttr.Enable() else SurvivorModule.SpeedHackAttr.Disable() end;
-    end,
-});
 
-AttrGroup:CreateSlider({
-    Name = `Speed Boost`,
-    Min = 1,
-    Max = 3,
-    Default = 1,
-    Rounding = 1,
-    Suffix = `x`,
-    Callback = function(Value)
-        SurvivorModule.SpeedHackAttr.SetValue(Value);
-    end,
-});
 
 AttrGroup:CreateSeparator({Text = `Vault`});
 
@@ -745,69 +561,13 @@ AttrGroup:CreateSlider({
     end,
 });
 
-AttrGroup:CreateSeparator({Text = `Healing`});
 
-AttrGroup:CreateToggle({
-    Name = `Heal Boost`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.HealBoost.Enable() else SurvivorModule.HealBoost.Disable() end;
-    end,
-});
 
-AttrGroup:CreateSlider({
-    Name = `Heal Boost Value`,
-    Min = 1,
-    Max = 10,
-    Default = 1,
-    Rounding = 1,
-    Suffix = `x`,
-    Callback = function(Value)
-        SurvivorModule.HealBoost.SetValue(Value);
-    end,
-});
 
-AttrGroup:CreateToggle({
-    Name = `Repair Boost`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.RepairBoost.Enable() else SurvivorModule.RepairBoost.Disable() end;
-    end,
-});
 
-AttrGroup:CreateSlider({
-    Name = `Repair Boost Value`,
-    Min = 0,
-    Max = 10,
-    Default = 0,
-    Rounding = 1,
-    Suffix = `x`,
-    Callback = function(Value)
-        SurvivorModule.RepairBoost.SetValue(Value);
-    end,
-});
 
-AttrGroup:CreateSeparator({Text = `Bleed`});
 
-AttrGroup:CreateToggle({
-    Name = `Bleed Boost`,
-    Default = false,
-    Callback = function(Value)
-        if Value then SurvivorModule.BleedBoost.Enable() else SurvivorModule.BleedBoost.Disable() end;
-    end,
-});
 
-AttrGroup:CreateSlider({
-    Name = `Bleed Boost Value`,
-    Min = 0,
-    Max = 1,
-    Default = 0,
-    Rounding = 2,
-    Suffix = ``,
-    Callback = function(Value)
-        SurvivorModule.BleedBoost.SetValue(Value);
-    end,
-});
 
 --// ═══════════════════════════════ //--
 --//         KILLER TAB             //--
@@ -825,31 +585,8 @@ local KillerCombatGroup = KillerTab:CreateGroup({
     Column = `Left`,
 });
 
-KillerCombatGroup:CreateToggle({
-    Name = `Double Tap`,
-    Default = false,
-    Callback = function(Value)
-        if Value then KillerModule.DoubleTap.Enable() else KillerModule.DoubleTap.Disable() end;
-    end,
-});
 
-KillerCombatGroup:CreateToggle({
-    Name = `Hitbox Expand`,
-    Default = false,
-    Callback = function(Value)
-        if Value then KillerModule.Hitbox.Enable() else KillerModule.Hitbox.Disable() end;
-    end,
-});
 
-KillerCombatGroup:CreateSlider({
-    Name = `Hitbox Size`,
-    Min = 20,
-    Max = 500,
-    Default = 20,
-    Callback = function(Value)
-        KillerModule.Hitbox.SetSize(Value);
-    end,
-});
 
 KillerCombatGroup:CreateToggle({
     Name = `No Pallet Stun`,
@@ -944,37 +681,8 @@ KillerMapGroup:CreateToggle({
     end,
 });
 
-KillerMapGroup:CreateToggle({
-    Name = `Break Generator`,
-    Default = false,
-    Callback = function(Value)
-        if Value then KillerModule.BreakGenerator.Enable() else KillerModule.BreakGenerator.Disable() end;
-    end,
-});
 
---// Masked //--
-local KillerMaskedGroup = KillerTab:CreateGroup({
-    Name = `Masked`,
-    Icon = `layers`,
-    Column = `Right`,
-});
-
-KillerMaskedGroup:CreateToggle({
-    Name = `Use Fake Saw`,
-    Default = false,
-    Callback = function(Value)
-        if Value then KillerModule.UseFakeSaw.Enable() else KillerModule.UseFakeSaw.Disable() end;
-    end,
-});
-
-KillerMaskedGroup:CreateToggle({
-    Name = `Abysswalker Corrupt`,
-    Default = false,
-    Callback = function(Value)
-        if Value then KillerModule.AbysswalkerCorrupt.Enable() else KillerModule.AbysswalkerCorrupt.Disable() end;
-    end,
-});
-
+--[[
 --// Mask Powers //--
 local MaskPowersGroup = KillerTab:CreateGroup({
     Name = `Mask Powers`,
@@ -1001,6 +709,8 @@ MaskPowersCombobox = MaskPowersGroup:CreateCombobox({
     end,
 });
 
+]]
+
 --// ═══════════════════════════════ //--
 --//        MOVEMENT TAB            //--
 --// ═══════════════════════════════ //--
@@ -1008,140 +718,6 @@ MaskPowersCombobox = MaskPowersGroup:CreateCombobox({
 local MovementTab = Window:CreateTab({
     Name = `Movement`,
     Icon = `move`,
-});
-
---// Speed //--
-local SpeedGroup = MovementTab:CreateGroup({
-    Name = `Speed`,
-    Icon = `zap`,
-    Column = `Left`,
-});
-
-SpeedGroup:CreateToggle({
-    Name = `Walk Speed`,
-    Default = false,
-    Callback = function(Value)
-        if Value then MovementModule.WalkSpeed.Enable() else MovementModule.WalkSpeed.Disable() end;
-    end,
-});
-
-SpeedGroup:CreateSlider({
-    Name = `Walk Speed Value`,
-    Min = 16,
-    Max = 500,
-    Default = 50,
-    Callback = function(Value)
-        MovementModule.WalkSpeed.SetSpeed(Value);
-    end,
-});
-
---// Fly //--
-local FlyGroup = MovementTab:CreateGroup({
-    Name = `Fly`,
-    Icon = `plane`,
-    Column = `Left`,
-});
-
-FlyGroup:CreateToggle({
-    Name = `Fly`,
-    Default = false,
-    Callback = function(Value)
-        if Value then MovementModule.Fly.Enable() else MovementModule.Fly.Disable() end;
-    end,
-});
-
-FlyGroup:CreateSlider({
-    Name = `Fly Speed`,
-    Min = 0,
-    Max = 200,
-    Default = 50,
-    Callback = function(Value)
-        MovementModule.Settings = MovementModule.Settings or {};
-        MovementModule.Settings.flySpeed = Value;
-    end,
-});
-
---// Misc //--
-local MovementMiscGroup = MovementTab:CreateGroup({
-    Name = `Misc`,
-    Icon = `settings`,
-    Column = `Left`,
-});
-
-MovementMiscGroup:CreateToggle({
-    Name = `Block Teleport Corrections`,
-    Default = true,
-    Callback = function(value) TeleportGuard.Enabled = value == true end,
-});
-
-MovementMiscGroup:CreateToggle({
-    Name = `No Clip`,
-    Default = false,
-    Callback = function(Value)
-        if Value then MovementModule.NoClip.Enable() else MovementModule.NoClip.Disable() end;
-    end,
-});
-
-MovementMiscGroup:CreateToggle({
-    Name = `Infinite Lunge`,
-    Default = false,
-    Callback = function(Value)
-        if Value then MovementModule.InfiniteLunge.Enable() else MovementModule.InfiniteLunge.Disable() end;
-    end,
-});
-
-MovementMiscGroup:CreateSlider({
-    Name = `Lunge Speed`,
-    Min = 10,
-    Max = 200,
-    Default = 50,
-    Callback = function(Value)
-        MovementModule.InfiniteLunge.SetSpeed(Value);
-    end,
-});
-
---// Teleport //--
-local TeleportGroup = MovementTab:CreateGroup({
-    Name = `Teleport`,
-    Icon = `navigation`,
-    Column = `Right`,
-});
-
-local function GetPlayerNames()
-    local Names = {};
-    for _, P in ipairs(game:GetService(`Players`):GetPlayers()) do
-        if P ~= game:GetService(`Players`).LocalPlayer then
-            table.insert(Names, P.Name);
-        end;
-    end;
-    return Names;
-end;
-
-local TeleportCombobox
-TeleportCombobox = TeleportGroup:CreateCombobox({
-    Name = `Teleport to Player`,
-    Options = GetPlayerNames(),
-    Default = {},
-    SingleSelect = true,
-    Callback = function(Value)
-        if not Value then return end;
-        local TargetPlayer = game:GetService(`Players`):FindFirstChild(Value);
-        if TargetPlayer and TargetPlayer.Character then
-            local TargetRoot = TargetPlayer.Character:FindFirstChild(`HumanoidRootPart`);
-            local LocalRoot = MovementModule.GetRootPart();
-            if LocalRoot and TargetRoot then
-                LocalRoot.CFrame = TargetRoot.CFrame + Vector3.new(0, 3, 0);
-            end;
-        end;
-        task.delay(0.1, function() TeleportCombobox:Set({}) end);
-    end,
-});
-
-TeleportGroup:CreateButton({
-    Name = `Refresh Players`,
-    Callback = function()
-        TeleportCombobox:Refresh(GetPlayerNames());
-    end,
 });
 
 --// Camera //--
@@ -1249,20 +825,7 @@ EmotesGroup:CreateKeybind({
     end),
 });
 
---// Character //--
-local CharGroup = FunTab:CreateGroup({
-    Name = `Character`,
-    Icon = `user`,
-    Column = `Left`,
-});
 
-CharGroup:CreateToggle({
-    Name = `Spin`,
-    Default = false,
-    Callback = function(Value)
-        if Value then FunModule.Spin.Enable() else FunModule.Spin.Disable() end;
-    end,
-});
 
 --// Fling //--
 local FlingGroup = FunTab:CreateGroup({
@@ -1286,13 +849,6 @@ FlingGroup:CreateKeybind({
     end),
 });
 
-FlingGroup:CreateToggle({
-    Name = `Auto Fling`,
-    Default = false,
-    Callback = function(Value)
-        if Value then FunModule.Fling.StartAuto() else FunModule.Fling.StopAuto() end;
-    end,
-});
 
 --// Utilities //--
 local UtilsGroup = FunTab:CreateGroup({
@@ -1351,88 +907,7 @@ KillerRadiusGroup:CreateToggle({
     end,
 });
 
-do
-    local changer = VisualModule.ItemSkinchanger
-    local group = VisualTab:CreateGroup({Name = 'Item Skinchanger', Column = 'Right'})
-    local itemDropdown, skinDropdown, selectedItem, refreshing
-    local status = group:CreateLabel({Text = 'Select an item and skin.'})
-    changer.SetStatusCallback(function(value)status:SetDesc(value)end)
-    group:CreateToggle({
-        Name = 'Item Skinchanger',
-        Description = 'Applies loaded item appearances locally.',
-        Default = false,
-        Callback = function(value)if value then changer.Enable()else changer.Disable()end end
-    })
-    local function selectItem(item)
-        selectedItem = item
-        if not skinDropdown then return end
-        refreshing = true
-        skinDropdown:Refresh(changer.GetSkins(item))
-        skinDropdown:Set(changer.GetChoice(item))
-        refreshing = false
-    end
-    itemDropdown = group:CreateCombobox({
-        Name = 'Item', Options = changer.GetItems(),
-        Callback = selectItem
-    })
-    skinDropdown = group:CreateCombobox({
-        Name = 'Item Skin', Options = {},
-        Callback = function(skin)
-            if selectedItem and not refreshing then changer.Select(selectedItem, skin)end
-        end
-    })
-    group:CreateButton({Name = 'Refresh Skins', Callback = function()
-        refreshing = true
-        local previousItem = selectedItem
-        itemDropdown:Refresh(changer.GetItems())
-        itemDropdown:Set(previousItem)
-        refreshing = false
-        selectItem(previousItem)
-        changer.Scan()
-    end})
-    group:CreateButton({Name = 'Restore Item Appearance', Callback = function()
-        if selectedItem then changer.Select(selectedItem, nil);skinDropdown:Set(nil)end
-    end})
-end
 
-do
-    local changer = VisualModule.KillerSkinchanger
-    local group = VisualTab:CreateGroup({Name = 'Killer Skinchanger', Column = 'Right'})
-    local killerDropdown, skinDropdown, selectedKiller, refreshing
-    local status = group:CreateLabel({Text = 'Select a Killer and skin.'})
-    changer.SetStatusCallback(function(value)status:SetDesc(value)end)
-    group:CreateToggle({
-        Name = 'Killer Skinchanger',
-        Description = 'Shows any Killer skin locally while playing Killer.',
-        Default = false,
-        Callback = function(value)if value then changer.Enable()else changer.Disable()end end
-    })
-    local function selectKiller(value)
-        selectedKiller = value
-        if not skinDropdown then return end
-        refreshing = true
-        skinDropdown:Refresh(changer.GetSkins(value))
-        skinDropdown:Set(changer.GetChoice(value))
-        refreshing = false
-    end
-    killerDropdown = group:CreateCombobox({Name = 'Killer', Options = changer.GetKillers(), Callback = selectKiller})
-    skinDropdown = group:CreateCombobox({
-        Name = 'Killer Skin', Options = {},
-        Callback = function(value)if selectedKiller and not refreshing then changer.Select(selectedKiller,value)end end
-    })
-    group:CreateButton({Name = 'Refresh Killer Skins', Callback = function()
-        refreshing = true
-        local previous = selectedKiller
-        killerDropdown:Refresh(changer.GetKillers())
-        killerDropdown:Set(previous)
-        refreshing = false
-        selectKiller(previous)
-        changer.Refresh()
-    end})
-    group:CreateButton({Name = 'Restore Killer Appearance', Callback = function()
-        if selectedKiller then changer.Select(selectedKiller,nil);skinDropdown:Set(nil)end
-    end})
-end
 
 
 --// Effects //--
@@ -1711,7 +1186,6 @@ Window:CreateESPPreview(ESPTab,{GetSettings=function()return VisualModule.Advanc
 
 SurvivorModule.Advanced.CreateUI(Window)
 SurvivorModule.ModuleRage.CreateUI(Window)
-ExpansionModule.BindAutoParry(SurvivorModule.AutoParry,SurvivorModule.AutoParryV2)
 ExpansionModule.CreateUI(Window)
 ExpansionModule.NativeCommits.CreateUI(Window)
 ExpansionModule.NativeOverrides.CreateUI(Window)
