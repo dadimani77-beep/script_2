@@ -86,7 +86,6 @@ if kind and not contexts[kind][t] then contexts[kind][t] = true; X.Stats.Context
 end
 local contextFlags = {
 Gate = {"GateCooldown", "GateCast", "GateLowHealth"},
-Bandage = {"AutoBandage", "BandageLowHealth"},
 Dagger = {"NativeAutoParry", "DaggerLowHealth", "DaggerSilence"},
 Survivor = {"AutoRepair", "AutoHeal", "AutoUnhook", "AutoExit", "AutoEventPickup", "SmartPallet", "StopRepairThreat", "StopHealThreat"},
 Killer = {"KillerRecovery", "KillerMoveCooldown", "KillerAttackLock"}
@@ -227,19 +226,6 @@ return original(self, ...)
 end end)
 end
 else restore("DaggerAccess") end
-if X.Flags.BandageLowHealth or X.Flags.AutoBandage then
-local m = mod("Items.Bandage.BandageClient")
-if m then
-wrap("BandageAccess", m, "new", function(original) return function(...)
-local result = original(...); consider(result); return result
-end end)
-wrap("BandageAccess", m, "_isLowHealth", function(original) return function(self, ...)
-consider(self)
-if X.Flags.BandageLowHealth and own(self.character) and usable(self.character, true) then return false end
-return original(self, ...)
-end end)
-end
-else restore("BandageAccess") end
 if X.Flags.GateCooldown or X.Flags.GateCast or X.Flags.GateLowHealth then
 local m = mod("Items.Gate.GateClient")
 if m then
@@ -274,7 +260,7 @@ end end)
 else restore("KillerContext") end
 end
 local function restoreContextChanges()
-for _, key in ipairs({"GateCooldownState", "GateCastState", "GateHealthState", "BandageHealthState", "DaggerHealthState", "DaggerSilenceState", "KillerRecoveryState", "KillerMoveState", "KillerAttackState"}) do restore(key) end
+for _, key in ipairs({"GateCooldownState", "GateCastState", "GateHealthState", "DaggerHealthState", "DaggerSilenceState", "KillerRecoveryState", "KillerMoveState", "KillerAttackState"}) do restore(key) end
 end
 local function applyContexts()
 for context in pairs(contexts.Gate) do
@@ -290,12 +276,6 @@ if finite(context.currentCooldown) then put("GateCooldownState", context, "curre
 end
 if X.Flags.GateCast then put("GateCastState", context, "gateDuration", 0.05) end
 end
-end
-for context in pairs(contexts.Bandage) do
-if own(context.character) and X.Flags.BandageLowHealth then wrap("BandageHealthState", context, "_isLowHealth", function(original) return function(self, ...)
-if not destroyed and X.Flags.BandageLowHealth and usable(self.character, true) then return false end
-return original(self, ...)
-end end) end
 end
 for context in pairs(contexts.Dagger) do
 if own(context.character) then
@@ -338,7 +318,6 @@ end
 if not X.Flags.GateCooldown then restore("GateCooldownState") end
 if not X.Flags.GateCast then restore("GateCastState") end
 if not X.Flags.GateLowHealth then restore("GateHealthState") end
-if not X.Flags.BandageLowHealth then restore("BandageHealthState") end
 if not X.Flags.DaggerLowHealth then restore("DaggerHealthState") end
 if not X.Flags.DaggerSilence then restore("DaggerSilenceState") end
 if not X.Flags.KillerRecovery then restore("KillerRecoveryState") end
@@ -351,12 +330,6 @@ for context, kind in pairs(ownedActions) do
 local method = kind == "repair" and "stopRepair" or kind == "heal" and "stopHeal" or kind == "exit" and "stopExit"
 if method and actions and type(actions[method]) == "function" and own(context.character) then pcall(actions[method], context) end
 ownedActions[context] = nil
-end
-for context in pairs(contexts.Bandage) do
-if context._liquidationAutoBandage then
-context._liquidationAutoBandage = nil
-if own(context.character) and context.isAiming then pcall(context._setAiming, context, false) end
-end
 end
 end
 local function nearestTarget(radius, kind, sight, fov)
@@ -396,15 +369,6 @@ end
 local function nativeAutoActions()
 local c, h, root = alive()
 if not c or not usable(c) or input:GetFocusedTextBox() then return end
-if X.Flags.AutoBandage then
-for context in pairs(contexts.Bandage) do
-if own(context.character) and context.tool and context.tool.Parent == c then
-local wants = h.Health / h.MaxHealth * 100 <= X.HealThreshold and (context.tool:GetAttribute("charge") or 0) > 0 and not c:HasTag("Antiheal")
-if wants and not context.isAiming and due("bandage", 1) and context:_canUse() then context:_setAiming(true); context._liquidationAutoBandage = true
-elseif not wants and context._liquidationAutoBandage then context:_setAiming(false); context._liquidationAutoBandage = nil end
-end
-end
-end
 local actions = cache["Survivors.SurvivorActions"]
 if not actions then return end
 for context in pairs(contexts.Survivor) do
@@ -451,15 +415,6 @@ end
 local function itemRequests()
 local c, h, root = alive()
 if not c or input:GetFocusedTextBox() then return end
-if X.Flags.AutoAdrenaline and usable(c, true) then
-local tool = c:FindFirstChild("Adrenaline Shot")
-if tool and tool:IsA("Tool") and tool:GetAttribute("usable") ~= false then
-local knocked = c:GetAttribute("Knocked") == true or h.Health <= h.MaxHealth * 0.5
-if (not knocked or (c:GetAttribute("HealProgress") or 0) >= 15) and h.Health / h.MaxHealth * 100 <= X.HealThreshold and due("adrenaline", 60) then
-fire(knocked and "Items.Adrenaline Shot.Knocked" or "Items.Adrenaline Shot.Healthy", tool)
-end
-end
-end
 if X.Flags.AutoShadowClone and usable(c) and nearestTarget(14, "Killer", true) and due("shadowClone", 60) then
 local tool = c:FindFirstChild("Shadow Clone")
 local camera = workspace.CurrentCamera
@@ -609,7 +564,7 @@ if parry then
 end
 return
 end
-if not enabled and (key == "AutoRepair" or key == "AutoHeal" or key == "AutoExit" or key == "AutoBandage") then stopOwned() end
+if not enabled and (key == "AutoRepair" or key == "AutoHeal" or key == "AutoExit") then stopOwned() end
 X.Refresh()
 if enabled then scanContexts() end
 end
@@ -645,17 +600,14 @@ connections[#connections + 1] = player.CharacterAdded:Connect(function()
 if anyFlags() then task.delay(1, function() if not destroyed then scanContexts() end end) end
 end)
 local definitions = {
-{"Butcher","Chain","ChainCooldown","[Experimental] Fast Chain Recast","Reduces the wait between chain throws and recasts."},
-{"Butcher","Chain","ChainNoThrowSlow","[Experimental] No Chain Throw Recovery","Removes the local slow after throwing or missing a chain."},
-{"Butcher","Chain","ChainNoSlow","[Experimental] No Chain Movement Slow","Keeps your movement speed while a chain is active."},
-{"Butcher","Chain","ChainRange","[Experimental] Extended Chain Range","Increases the local chain flight distance."},
-{"Butcher","Chain","ChainSpeed","[Experimental] Faster Chain Projectile","Increases the local chain projectile speed."},
-{"Butcher","Chain","ChainHitbox","[Experimental] Wider Chain Hitbox","Widens local chain contact detection."},
-{"Butcher","Chain","ChainAngle","[Experimental] Chain Angle Unlock","Allows a wider chain aiming angle."},
-{"Items","Healing","AutoBandage","Auto Use Bandage","Starts your equipped bandage when your health drops."},
-{"Items","Healing","BandageLowHealth","[Experimental] Low Health Bandage","Allows bandage use below the normal local health threshold."},
-{"Items","Healing","AutoAdrenaline","[Experimental] Auto Adrenaline Shot","Attempts to use your equipped shot when health is low."},
-{"Items","Riot Shield","ShieldHitbox","[Experimental] Shield Contact Range","Enlarges local killer contact detection during a shield rush."},
+{"Butcher","Chain","ChainCooldown","Fast Chain Recast","Reduces the wait between chain throws and recasts."},
+{"Butcher","Chain","ChainNoThrowSlow","No Chain Throw Recovery","Removes the local slow after throwing or missing a chain."},
+{"Butcher","Chain","ChainNoSlow","No Chain Movement Slow","Keeps your movement speed while a chain is active."},
+{"Butcher","Chain","ChainRange","Extended Chain Range","Increases the local chain flight distance."},
+{"Butcher","Chain","ChainSpeed","Faster Chain Projectile","Increases the local chain projectile speed."},
+{"Butcher","Chain","ChainHitbox","Wider Chain Hitbox","Widens local chain contact detection."},
+{"Butcher","Chain","ChainAngle","Chain Angle Unlock","Allows a wider chain aiming angle."},
+{"Items","Riot Shield","ShieldHitbox","Shield Contact Range","Enlarges local killer contact detection during a shield rush."},
 {"Killer","Cure","FlaskAim","Cure Flask Aim Assist","Hold right mouse to lead a visible survivor along the flask arc."},
 }
 function X.CreateUI(window)

@@ -154,9 +154,9 @@ local function make(class, parent, props)
 end
 local function corner(o, n) make('UICorner', o, {CornerRadius = UDim.new(0,n or 6)}) end
 local function stroke(o, color, transparency)
-    return make('UIStroke', o, {Color = color or Color3.fromRGB(39,42,40), Transparency = transparency or .3, Thickness = 1})
+    return make('UIStroke', o, {Color = color or Color3.fromRGB(61,61,61), Transparency = transparency or .3, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
 end
-local bg, panel, textColor, muted = Color3.fromRGB(21,21,21), Color3.fromRGB(30,30,30), Color3.fromRGB(226,226,226), Color3.fromRGB(145,145,145)
+local bg, panel, textColor, muted = Color3.fromRGB(24,24,24), Color3.fromRGB(29,29,29), Color3.fromRGB(247,247,247), Color3.fromRGB(166,166,166)
 local function frame(parent,x,y,w,h,color)
     return make('Frame',parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=color or panel,BorderSizePixel=0})
 end
@@ -172,12 +172,12 @@ local function tween(o,props)
     if alive and o.Parent then TS:Create(o,TweenInfo.new(.15,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props):Play() end
 end
 local function button(parent,text,x,y,w,h)
-    local o=make('TextButton',parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=Color3.fromRGB(35,35,35),BorderSizePixel=0,AutoButtonColor=false,Font=Enum.Font.RobotoMono,TextSize=12,TextColor3=muted})
+    local o=make('TextButton',parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=Color3.fromRGB(35,35,35),BorderSizePixel=0,AutoButtonColor=false,Font=Enum.Font.RobotoMono,TextSize=12,TextColor3=textColor})
     corner(o,1)
     if text~=''then
-        make('UIStroke',o,{Name='ButtonBorder',Color=Color3.fromRGB(55,55,55),Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
-        connect(o.MouseEnter,function()tween(o,{BackgroundColor3=Color3.fromRGB(43,43,43),TextColor3=Color3.new(1,1,1)})end)
-        connect(o.MouseLeave,function()tween(o,{BackgroundColor3=Color3.fromRGB(35,35,35),TextColor3=muted})end)
+        local edge=make('UIStroke',o,{Name='ButtonBorder',Color=Color3.fromRGB(61,61,61),Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+        local idle=edge.Color;connect(o.MouseEnter,function()idle=edge.Color;tween(edge,{Color=textColor});tween(o,{BackgroundColor3=Color3.fromRGB(43,43,43),TextColor3=Color3.new(1,1,1)})end)
+        connect(o.MouseLeave,function()tween(edge,{Color=idle});tween(o,{BackgroundColor3=Color3.fromRGB(35,35,35),TextColor3=textColor})end)
     end
     return o
 end
@@ -190,7 +190,7 @@ local mobileBaseScale=620/868
 local layoutWidth,layoutHeight=868,desktop and 578 or 390/mobileBaseScale
 local window=frame(gui,0,0,layoutWidth,layoutHeight,bg)
 window.BackgroundTransparency=0
-window.Name='Window';window.AnchorPoint=Vector2.new(.5,.5);window.Position=UDim2.fromScale(.5,.5);corner(window,12);stroke(window,Color3.fromRGB(60,60,60),0)
+window.Name='Window';window.AnchorPoint=Vector2.new(.5,.5);window.Position=UDim2.fromScale(.5,.5);corner(window,3);stroke(window,Color3.fromRGB(60,60,60),0)
 local scale=make('UIScale',window,{Scale=1})
 local previewExtraWidth=0
 local function fit()
@@ -358,11 +358,11 @@ RegisterUnloadCallback(function()
     releaseCursor()
 end)
 
-local sidebar=frame(window,0,0,282,650,Color3.fromRGB(29,29,29));sidebar.BackgroundTransparency=0;sidebar.Size=UDim2.new(0,282,1,0);corner(sidebar,12)
-local sidebarRule=frame(window,282,0,1,650,Color3.fromRGB(43,44,44));sidebarRule.Size=UDim2.new(0,1,1,0)
-frame(sidebar,0,30,282,1,Color3.fromRGB(43,44,44))
-frame(sidebar,0,106,282,1,Color3.fromRGB(43,44,44))
-local brand=label(sidebar,'L I Q U I D A T I O N',22,37,238,23,11,Color3.fromRGB(238,240,238))
+local sidebar=frame(window,0,0,282,650,Color3.fromRGB(20,20,20));sidebar.BackgroundTransparency=0;sidebar.Size=UDim2.new(0,282,1,0)
+local sidebarRule=frame(window,282,0,1,650,Color3.fromRGB(45,45,45));sidebarRule.Size=UDim2.new(0,1,1,0)
+frame(sidebar,0,30,282,1,Color3.fromRGB(45,45,45))
+frame(sidebar,0,106,282,1,Color3.fromRGB(45,45,45))
+local brand=label(sidebar,'L I Q U I D A T I O N',22,37,238,23,11,Color3.fromRGB(255,255,255))
 brand.Name='LiquidationWordmark'
 do
     local version=label(sidebar,GUI_VERSION,224,40,44,18,10,muted)
@@ -376,7 +376,7 @@ local brandLogo=make('ImageLabel',sidebar,{Name='LiquidationLogo',Position=UDim2
 label(sidebar,'our Discord -',64,61,92,18,12,muted)
 label(sidebar,'(click the icon)',64,81,180,14,10,Color3.fromRGB(101,107,103))
 local pageTitle=label(window,'Aim',304,13,400,40,14,muted)
-local headerRule=frame(window,283,62,585,1,Color3.fromRGB(43,44,44));headerRule.Size=UDim2.new(1,-283,0,1)
+local headerRule=frame(window,283,62,585,1,Color3.fromRGB(45,45,45));headerRule.Size=UDim2.new(1,-283,0,1)
 function api.Destroy()
     if not alive then return end
     NexusUI:UnloadFeatures()
@@ -421,10 +421,10 @@ end
 local metrics=frame(sidebar,70,0,207,30);metrics.Name='WindowMetrics';metrics.BackgroundTransparency=1
 icon(metrics,'ping',0,9,12)
 local pingText=label(metrics,'--',16,2,38,26,10,muted);pingText.Name='PingValue'
-label(metrics,'|',56,2,8,26,10,Color3.fromRGB(66,69,69))
+label(metrics,'|',56,2,8,26,10,Color3.fromRGB(68,68,68))
 icon(metrics,'fps',68,9,12)
 local fpsText=label(metrics,'--',84,2,32,26,10,muted);fpsText.Name='FPSValue'
-label(metrics,'|',118,2,8,26,10,Color3.fromRGB(66,69,69))
+label(metrics,'|',118,2,8,26,10,Color3.fromRGB(68,68,68))
 icon(metrics,'clock',130,9,12)
 local timeText=label(metrics,'--:--:--',146,2,64,26,10,muted);timeText.Name='LocalTimeValue'
 local function updateMetrics()
@@ -547,7 +547,7 @@ confirmAction=function(action)
         local shadow=frame(veil,0,0,392+i*8,222+i*8,Color3.new(0,0,0));shadow.AnchorPoint=Vector2.new(.5,.5);shadow.Position=UDim2.fromScale(.5,.5);shadow.BackgroundTransparency=.91;shadow.ZIndex=101;corner(shadow,10+i*2)
     end
     local dialog=make('CanvasGroup',veil,{Name='ConfirmationDialog',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(392,222),BackgroundColor3=bg,BackgroundTransparency=window.BackgroundTransparency,BorderSizePixel=0,GroupTransparency=1,ZIndex=102})
-    corner(dialog,3);stroke(dialog,Color3.fromRGB(55,55,55),0)
+    corner(dialog,3);stroke(dialog,Color3.fromRGB(61,61,61),0)
     local motion=make('UIScale',dialog,{Scale=.97})
     local accent=unload and Color3.fromRGB(202,141,145)or Color3.fromRGB(183,191,204)
     label(dialog,unload and 'Unload interface?'or 'Hide interface?',22,26,348,30,20,Color3.fromRGB(234,236,240))
@@ -586,21 +586,18 @@ local function selectTab(name,keepSubtab,clicked)
     pageTitle.Text=name
 end
 local function tab(name,kind,index)
-    local b=button(nav,'',0,0,258,40);b.Size=UDim2.new(1,-6,0,40);b.Name='Tab_'..name;b.LayoutOrder=index*100;b.BackgroundColor3=Color3.fromRGB(26,27,27)
-    local separator=frame(b,12,39,234,1,Color3.fromRGB(43,44,44))
+    local b=button(nav,'',0,0,258,40);b.Size=UDim2.new(1,-6,0,40);b.Name='Tab_'..name;b.LayoutOrder=index*100;b.BackgroundColor3=Color3.fromRGB(24,24,24)
+    local separator=frame(b,12,39,234,1,Color3.fromRGB(45,45,45))
     separator.Name='TabSeparator';separator.Size=UDim2.new(1,-24,0,1);separator.Position=UDim2.new(0,12,1,-1);separator.BackgroundTransparency=.18
     local caption=label(b,name,51,0,180,43,15,textColor);caption.Name="Caption"
     local tabIcon=icon(b,kind,25,12,19)
     local hover=false
     local width=math.min(180,math.ceil(game:GetService('TextService'):GetTextSize(name,15,Enum.Font.RobotoMono,Vector2.new(180,43)).X))
-    local glow=frame(b,49,34,width+4,6,Color3.new(1,1,1));glow.BackgroundTransparency=1
     local line=frame(b,51,36,width,2,Color3.new(1,1,1));line.BackgroundTransparency=1
-    make('UIGradient',line,{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.16,0),NumberSequenceKeypoint.new(.84,0),NumberSequenceKeypoint.new(1,1)})})
     local function refresh()
         local selected=selectedTab==name
-        local color=hover and Color3.fromRGB(246,248,247)or selected and textColor or muted
+        local color=hover and Color3.fromRGB(247,247,247)or selected and textColor or muted
         tween(caption,{TextColor3=color})
-        tween(glow,{BackgroundTransparency=hover and .84 or selected and .94 or 1})
         tween(line,{BackgroundTransparency=hover and 0 or selected and .18 or 1})
         tween(b,{BackgroundTransparency=selected and .45 or 1})
         for _,object in ipairs(tabIcon:GetChildren())do
@@ -714,18 +711,18 @@ local function card(parent,x,y,w,h)
     local o=frame(parent,x,y,w,h,panel)
     if w>=550 then o.Size=UDim2.new(1,0,0,h)
     else o.Size=UDim2.new(.5,-6,0,h);if x>0 then o.Position=UDim2.new(.5,6,0,y)end end
-    o.BackgroundTransparency=0;corner(o,2);stroke(o,Color3.fromRGB(55,55,55),0);return o
+    o.BackgroundTransparency=0;corner(o,2);stroke(o,Color3.fromRGB(61,61,61),0);return o
 end
-local function rule(parent,y,w)frame(parent,20,y,w-40,1,Color3.fromRGB(43,47,43))end
+local function rule(parent,y,w)frame(parent,20,y,w-40,1,Color3.fromRGB(52,52,52))end
 local function toggle(parent,id,title,y,default)
     local row=make('TextButton',parent,{Position=UDim2.fromOffset(0,y),Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,Text='',AutoButtonColor=false})
     controlTitle(row,title,20,0,190,48,13)
-    local track=frame(row,0,16,42,16,Color3.fromRGB(50,52,52));track.Name="ToggleTrack";track.AnchorPoint=Vector2.new(1,0);track.Position=UDim2.new(1,-19,0,16);track.BackgroundTransparency=.12;corner(track,22)
-    local knob=frame(track,2,2,12,12,Color3.fromRGB(83,86,85));knob.Name="ToggleKnob";make("UICorner",knob,{CornerRadius=UDim.new(1,0)})
+    local track=frame(row,0,16,42,16,Color3.fromRGB(35,35,35));track.Name="ToggleTrack";track.AnchorPoint=Vector2.new(1,0);track.Position=UDim2.new(1,-19,0,16);track.BackgroundTransparency=0;corner(track,2);stroke(track,Color3.fromRGB(84,84,84),0)
+    local knob=frame(track,2,2,12,12,Color3.fromRGB(135,135,135));knob.Name="ToggleKnob";corner(knob,1)
     local function set(value)
         state[id]=value==true
-        tween(track,{BackgroundColor3=state[id]and Color3.fromRGB(57,255,20)or Color3.fromRGB(50,52,52)})
-        tween(knob,{Position=UDim2.fromOffset(state[id]and 28 or 2,2),BackgroundColor3=state[id]and Color3.fromRGB(12,40,15)or Color3.fromRGB(83,86,85)})
+        tween(track,{BackgroundColor3=state[id]and Color3.fromRGB(247,247,247)or Color3.fromRGB(35,35,35)})
+        tween(knob,{Position=UDim2.fromOffset(state[id]and 28 or 2,2),BackgroundColor3=state[id]and Color3.fromRGB(24,24,24)or Color3.fromRGB(135,135,135)})
         if controlChanged then controlChanged(id,state[id])end
     end
     options[id]={SetValue=set};connect(row.Activated,function()if not options[id].Disabled then set(not state[id])end end);set(default)
@@ -737,7 +734,7 @@ local function slider(parent,id,title,y,low,high,default,places,suffix)
     local barLeft=math.clamp(math.ceil(width)+35,112,174)
     local caption=controlTitle(parent,title,20,y,barLeft-34,48,13)
     caption.TextTruncate=Enum.TextTruncate.AtEnd
-    local bar=frame(parent,barLeft,y+25,199-barLeft,3,Color3.fromRGB(95,97,96));bar.Size=UDim2.new(1,-barLeft-77,0,3);corner(bar,2)
+    local bar=frame(parent,barLeft,y+25,199-barLeft,3,Color3.fromRGB(100,100,100));bar.Size=UDim2.new(1,-barLeft-77,0,3);corner(bar,2)
     local dot=button(bar,'',0,-4,12,12);dot.Name='SliderKnob';dot.AnchorPoint=Vector2.new(.5,0);dot.BackgroundColor3=Color3.new(1,1,1);dot.BackgroundTransparency=0
     dot:FindFirstChild('UICorner').CornerRadius=UDim.new(1,0)
     local hit=make('TextButton',bar,{Position=UDim2.fromOffset(-6,-12),Size=UDim2.new(1,12,0,27),Text='',BackgroundTransparency=1,AutoButtonColor=false})
@@ -781,19 +778,19 @@ local function dropdown(parent,id,title,y,values,default)
         if options[id] and options[id].Disabled then return end
         if popup then local old=popup;popup=nil;old:Destroy();return end
         local menuHeight=math.min(280,#values*34+12)
-        popup=make('ScrollingFrame',window,{Position=UDim2.new(),Size=UDim2.fromOffset(238,menuHeight),BackgroundColor3=Color3.fromRGB(21,21,21),BorderSizePixel=0,ScrollBarThickness=2,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new()});popup.Name='DropdownMenu';cursorRegions[#cursorRegions+1]=popup;popup.ZIndex=20;corner(popup,2);stroke(popup,Color3.fromRGB(55,55,55),0)
+        popup=make('ScrollingFrame',window,{Position=UDim2.new(),Size=UDim2.fromOffset(238,menuHeight),BackgroundColor3=Color3.fromRGB(24,24,24),BorderSizePixel=0,ScrollBarThickness=2,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.new()});popup.Name='DropdownMenu';cursorRegions[#cursorRegions+1]=popup;popup.ZIndex=20;corner(popup,2);stroke(popup,Color3.fromRGB(61,61,61),0)
         local relative=(b.AbsolutePosition-window.AbsolutePosition)/scale.Scale
         popup.Position=UDim2.fromOffset(math.clamp(relative.X,0,layoutWidth-238),math.min(relative.Y+42,layoutHeight-menuHeight-8))
         for i,value in ipairs(values)do
             local selected=state[id]==value
             local choice=button(popup,'',6,6+(i-1)*34,226,32);choice.Name='DropdownOption';choice.ZIndex=21
-            choice.BackgroundColor3=selected and Color3.fromRGB(35,35,35)or Color3.fromRGB(21,21,21)
-            local title=label(choice,tostring(value),12,0,192,32,12,selected and textColor or Color3.fromRGB(164,166,169));title.ZIndex=22
+            choice.BackgroundColor3=selected and Color3.fromRGB(35,35,35)or Color3.fromRGB(24,24,24)
+            local title=label(choice,tostring(value),12,0,192,32,12,selected and textColor or Color3.fromRGB(166,166,166));title.ZIndex=22
             if selected then
-                local mark=frame(choice,3,9,2,14,Color3.fromRGB(205,208,213));mark.ZIndex=22;corner(mark,2)
+                local mark=frame(choice,3,9,2,14,Color3.fromRGB(247,247,247));mark.ZIndex=22;corner(mark,2)
             end
             connect(choice.MouseEnter,function()tween(choice,{BackgroundColor3=Color3.fromRGB(43,43,43)});tween(title,{TextColor3=Color3.fromRGB(242,243,245)})end)
-            connect(choice.MouseLeave,function()tween(choice,{BackgroundColor3=selected and Color3.fromRGB(35,35,35)or Color3.fromRGB(21,21,21)});tween(title,{TextColor3=selected and textColor or Color3.fromRGB(164,166,169)})end)
+            connect(choice.MouseLeave,function()tween(choice,{BackgroundColor3=selected and Color3.fromRGB(35,35,35)or Color3.fromRGB(24,24,24)});tween(title,{TextColor3=selected and textColor or Color3.fromRGB(166,166,166)})end)
             connect(choice.Activated,function()set(value);if popup then popup:Destroy();popup=nil end end)
         end
     end)
@@ -807,7 +804,79 @@ local shimmer=make('UIGradient',tier,{Color=ColorSequence.new({ColorSequenceKeyp
 local shimmerTween=TS:Create(shimmer,TweenInfo.new(3,Enum.EasingStyle.Linear,Enum.EasingDirection.InOut,-1,true),{Offset=Vector2.new(1,0)});shimmerTween:Play()
 RegisterUnloadCallback(function()shimmerTween:Cancel()end)
 
-local featureDescriptions = {}
+local featureDescriptions = {
+["AutoParry"]="Automatically blocks nearby attacks with your dagger.",
+["Parry V2"]="Uses a second automatic dagger block mode.",
+["Veil Spear Trajectory"]="Shows where your spear is likely to fly.",
+["Fake Parry"]="Plays the dagger block animation.",
+["Twist Silent Aim"]="Helps Twist of Fate shots hit a target.",
+["No Slowdown"]="Reduces movement slowdowns.",
+["Fast Vault"]="Makes vaulting faster.",
+["No Fall"]="Reduces fall effects.",
+["No Hitbox"]="Changes your character's hitbox.",
+["Crosshair"]="Shows an aiming mark in the center of the screen.",
+["Rainbow Crosshair"]="Cycles the crosshair through different colors.",
+["Gate Tool"]="Lets you use the gate tool.",
+["God Mode"]="Helps protect your character from damage.",
+["No fall skillcheck (heal surv)"]="Prevents failed healing skill checks.",
+["Auto Perfect Skill"]="Automatically completes perfect skill checks.",
+["Instant Skill Check"]="Completes skill checks immediately.",
+["Speed Vault"]="Increases your vault speed.",
+["Vault Distance"]="Increases your vault distance.",
+["Killer Attack Radius"]="Shows the killer's attack range.",
+["No Pallet Stun"]="Prevents pallet stuns.",
+["Anti Blind"]="Blocks blinding effects.",
+["Third Person"]="Uses a third-person camera.",
+["Spear Crosshair"]="Shows a spear aiming mark.",
+["Spear Silent Aim"]="Helps spear throws hit a target.",
+["Cure Flask Aim Assist"]="Helps you aim flasks at a survivor.",
+["Carry Animation Skip"]="Skips the survivor pickup animation.",
+["Flask Silent Aim"]="Helps thrown flasks hit a target.",
+["Fast Chain Recast"]="Reduces the wait between chain throws.",
+["No Chain Throw Recovery"]="Reduces slowdown after a chain throw.",
+["No Chain Movement Slow"]="Keeps you moving while using the chain.",
+["Extended Chain Range"]="Lets the chain travel farther.",
+["Faster Chain Projectile"]="Makes the chain fly faster.",
+["Wider Chain Hitbox"]="Makes the chain easier to land.",
+["Chain Angle Unlock"]="Lets you aim the chain at wider angles.",
+["Free Camera"]="Lets you move the camera freely.",
+["Custom FOV"]="Changes how much you can see on screen.",
+["No Shadow"]="Removes world shadows.",
+["No Fog"]="Removes fog for a clearer view.",
+["Fullbright"]="Brightens dark areas.",
+["Time Changer"]="Changes the time of day on your screen.",
+["Selective Camera Effect Block"]="Reduces camera shake effects.",
+["Show Generator %"]="Shows generator repair progress.",
+["Survivors ESP"]="Highlights survivors through walls.",
+["Killers ESP"]="Highlights killers through walls.",
+["Generators ESP"]="Highlights generators through walls.",
+["Generator Colors by Progress"]="Colors generators based on repair progress.",
+["Hooks ESP"]="Highlights hooks through walls.",
+["Pallets ESP"]="Highlights pallets through walls.",
+["ESP BearTrap"]="Highlights bear traps.",
+["Exit Gates ESP"]="Highlights exit gates through walls.",
+["Windows ESP"]="Highlights vault windows through walls.",
+["Gifts ESP"]="Highlights gifts through walls.",
+["Enable Advanced ESP"]="Enables detailed player markers.",
+["Player Boxes"]="Draws boxes around players.",
+["Filled Box"]="Fills player boxes with color.",
+["Player Names"]="Shows player names.",
+["Health Bar"]="Shows player health.",
+["Distance"]="Shows how far away players are.",
+["Tracers"]="Draws lines pointing to players.",
+["Bones"]="Shows player skeletons.",
+["ESP Outlines"]="Adds outlines to ESP markers.",
+["Shield Contact Range"]="Increases the shield's contact area.",
+["Twist Jam Guard"]="Helps prevent Twist of Fate from jamming.",
+["Shield Contact Faces Killer"]="Turns shield contact toward the nearest killer.",
+["Survivor Interaction Range"]="Lets survivors interact from farther away.",
+["Killer Interaction Range"]="Lets killers interact from farther away.",
+["Hidden Dash Distance"]="Increases dash distance.",
+["Hidden Dash Steering"]="Lets you steer while dashing.",
+["Shield Rush Speed"]="Makes shield rushes faster.",
+["Shield Rush Camera Steering"]="Steers shield rushes with your camera.",
+["Twist Full Charge"]="Uses the strongest Twist of Fate charge.",
+}
 local tabObjects, tabOrder = {}, {}
 Window={Frame=window,Gui=gui,Main=window,ScreenGui=gui}
 windowSize=window.Size
@@ -818,9 +887,9 @@ GUI_BUTTON_TRANSPARENCY=0
 GUI_PANEL_TRANSPARENCY=.38
 GUI_OVERLAY_TRANSPARENCY=.32
 GUI_DISABLED_TRANSPARENCY=.65
-ACCENT=Color3.fromRGB(221,224,230)
-COLOR_WINDOW=bg;COLOR_TOPBAR=bg;COLOR_GROUP=panel;COLOR_CONTROL=Color3.fromRGB(28,29,29)
-COLOR_BORDER=Color3.fromRGB(52,54,57);COLOR_TEXT=textColor;COLOR_TEXT_DIM=muted;COLOR_ON_ACCENT=bg
+ACCENT=Color3.fromRGB(255,255,255)
+COLOR_WINDOW=bg;COLOR_TOPBAR=bg;COLOR_GROUP=panel;COLOR_CONTROL=Color3.fromRGB(35,35,35)
+COLOR_BORDER=Color3.fromRGB(61,61,61);COLOR_TEXT=textColor;COLOR_TEXT_DIM=muted;COLOR_ON_ACCENT=bg
 NexusUI.ThemeName='AMOLED';NexusUI.ThemeRefresh={}
 function NexusUI:BindColor(object,key,callback)
     local function apply()if object.Parent then object[key]=callback()end end
@@ -871,7 +940,7 @@ local function controlRow(parent,height)
     return row
 end
 local function describe(row,title,data)
-    local description=data.Description or featureDescriptions[title]
+    local description=featureDescriptions[title]or data.Description
     if not description or description==''then return nil end
     local line=label(row,tostring(description),20,row.Size.Y.Offset-2,236,0,11,data.DescriptionColor or muted)
     line.Name='Description';line.Size=UDim2.new(1,-40,0,0);line.AutomaticSize=Enum.AutomaticSize.Y;line.TextWrapped=true
@@ -974,7 +1043,7 @@ function Window:AddTab(data)
         end
         self.SelectedSubtab=title
         for _,refresh in pairs(self.SubtabStyles)do refresh()end
-        for _,section in ipairs(self.SubtabSections)do section.Frame.Visible=section.Subtab==title end
+        for _,section in ipairs(self.SubtabSections)do section.Frame.Visible=section.Subtab==title and section.HasContent() end
         return true
     end
     sidebarSelectors[name]=function(title)object:SelectSubtab(title)end
@@ -982,11 +1051,18 @@ function Window:AddTab(data)
         self.SectionCount+=1
         local side=column=='Right'and 2 or column=='Left'and 1 or self.SectionCount%2==1 and 1 or 2
         local panel=frame(self.Columns[side],0,0,276,0);panel.Size=UDim2.new(1,0,0,0);panel.AutomaticSize=Enum.AutomaticSize.Y
-        panel.BackgroundTransparency=0;panel.LayoutOrder=self.SectionCount;corner(panel,8);stroke(panel,Color3.fromRGB(55,55,55),0)
+        panel.BackgroundTransparency=0;panel.LayoutOrder=self.SectionCount;corner(panel,2);panel.Visible=false
         local content=frame(panel,0,8,276,0);content.Size=UDim2.new(1,0,0,0);content.AutomaticSize=Enum.AutomaticSize.Y;content.BackgroundTransparency=1
         make('UIListLayout',content,{SortOrder=Enum.SortOrder.LayoutOrder})
         make('UIPadding',content,{PaddingBottom=UDim.new(0,8)})
         local section={Frame=panel,Content=content}
+        local function filled()
+            for _,v in ipairs(content:GetChildren())do if v:IsA('GuiObject')then return true end end
+            return false
+        end
+        section.HasContent=filled
+        local function visibility()panel.Visible=filled()and (not section.Subtab or self.SelectedSubtab==section.Subtab)end
+        connect(content.ChildAdded,visibility);connect(content.ChildRemoved,visibility)
         if useSubtabs then
             local groupTitle,kind=category(title or '')
             section.Subtab=groupTitle;self.SubtabSections[#self.SubtabSections+1]=section
@@ -1005,15 +1081,40 @@ function Window:AddTab(data)
                 b.LayoutOrder=#list+1;b.BackgroundTransparency=1
                 local caption=label(b,groupTitle,66,0,172,38,14,muted);caption.Name='Caption'
                 local childIcon=icon(b,kind,40,9,20)
+                local branch=make('CanvasGroup',b,{Name='SubtabArrow',Size=UDim2.fromScale(1,1),BackgroundTransparency=1,GroupTransparency=container.GroupTransparency})
+                local function fade()
+                    local a=container.GroupTransparency
+                    branch.GroupTransparency=a
+                end
+                connect(container:GetPropertyChangedSignal('GroupTransparency'),fade);fade()
+                local branches={}
+                local function segment(x,y,u,v)
+                    local dx,dy=u-x,v-y
+                    local f=frame(branch,0,0,math.sqrt(dx*dx+dy*dy),1,muted)
+                    f.Name='SubtabBranch';f.AnchorPoint=Vector2.new(.5,.5)
+                    f.Position=UDim2.fromOffset((x+u)*.5,(y+v)*.5);f.Rotation=math.deg(math.atan2(dy,dx))
+                    f.BackgroundTransparency=.35;branches[#branches+1]=f
+                    return f
+                end
+                if #list>0 then
+                    local stem=list[#list]:FindFirstChild('SubtabStem',true)
+                    if stem then stem.Size=UDim2.fromOffset(44,1);stem.Position=UDim2.fromOffset(25,19)end
+                end
+                local stem=segment(25,-3,25,11);stem.Name='SubtabStem'
+                for i=0,7 do
+                    local a=math.pi-i*math.pi/16
+                    local z=a-math.pi/16
+                    segment(33+8*math.cos(a),11+8*math.sin(a),33+8*math.cos(z),11+8*math.sin(z))
+                end
+                segment(33,19,36,19);segment(33,16,36,19);segment(33,22,36,19)
                 local hovered=false
                 local width=math.min(172,math.ceil(game:GetService('TextService'):GetTextSize(groupTitle,14,Enum.Font.RobotoMono,Vector2.new(172,38)).X))
-                local glow=frame(b,64,32,width+4,5,Color3.new(1,1,1));glow.BackgroundTransparency=1
                 local line=frame(b,66,34,width,2,Color3.new(1,1,1));line.BackgroundTransparency=1
                 local function refresh()
                     local chosen=self.SelectedSubtab==groupTitle
+                    for _,f in ipairs(branches)do tween(f,{BackgroundColor3=(hovered or chosen)and textColor or muted,BackgroundTransparency=(hovered or chosen)and .05 or .35})end
                     tween(b,{BackgroundTransparency=chosen and .45 or 1})
-                    tween(caption,{TextColor3=hovered and Color3.fromRGB(246,248,247)or chosen and textColor or muted})
-                    tween(glow,{BackgroundTransparency=hovered and .84 or chosen and .94 or 1})
+                    tween(caption,{TextColor3=hovered and Color3.fromRGB(247,247,247)or chosen and textColor or muted})
                     tween(line,{BackgroundTransparency=hovered and 0 or chosen and .18 or 1})
                     for _,image in ipairs(childIcon:GetChildren())do
                         if image:IsA('ImageLabel')then tween(image,{ImageTransparency=hovered and 0 or chosen and .06 or .18})end
@@ -1334,9 +1435,9 @@ if desktop then
     keybindRow=s
     keybindRowCorner=make('UICorner',s,{CornerRadius=UDim.new(0,0)})
     keybindTitle=label(s,'Interface key',20,8,180,32,13)
-    keyButton=button(s,'...',0,12,36,24);keyButton.Position=UDim2.new(1,-54,0,12);keyButton.Name='InterfaceKeyBind';keybindBadge=keyButton;keyButton.BackgroundColor3=Color3.fromRGB(28,30,29)
+    keyButton=button(s,'...',0,12,36,24);keyButton.Position=UDim2.new(1,-54,0,12);keyButton.Name='InterfaceKeyBind';keybindBadge=keyButton;keyButton.BackgroundColor3=Color3.fromRGB(35,35,35)
     keyButton:FindFirstChild('UICorner').CornerRadius=UDim.new(0,4)
-    keyBorder=stroke(keyButton,Color3.fromRGB(60,63,61),.8)
+    keyBorder=stroke(keyButton,Color3.fromRGB(66,66,66),.8)
     keybindBadgeCorner=keyButton:FindFirstChild('UICorner');keybindBadgeStroke=keyBorder;keybindBadgeLabel=keyButton
     keybindHint=nil
     keyButton.AnchorPoint=Vector2.new(1,0);keyButton.Position=UDim2.new(1,-18,0,12)
@@ -1346,7 +1447,7 @@ if desktop then
         local width=math.clamp(math.ceil(ok and measured or #keyButton.Text*7)+16,36,118)
         keyButton.Size=UDim2.fromOffset(width,24)
         keybindTitle.Size=UDim2.new(1,-width-48,0,32);keybindTitle.TextTruncate=Enum.TextTruncate.AtEnd
-        tween(keyButton,{BackgroundColor3=bindingUI and Color3.fromRGB(41,43,42)or Color3.fromRGB(28,30,29),TextColor3=bindingUI and textColor or muted})
+        tween(keyButton,{BackgroundColor3=bindingUI and Color3.fromRGB(47,47,47)or Color3.fromRGB(35,35,35),TextColor3=bindingUI and textColor or muted})
         tween(keyBorder,{Transparency=bindingUI and .3 or .8})
     end
     local function setKey(name,persist)
@@ -1381,8 +1482,8 @@ if desktop then
 end
 if desktop then
     local bindFile='Liquidation/N4/binds.json'
-    local choices,labels,binds={}, {}, {}
-    local rank,selected,serial={},nil,0
+    local choices,binds,buttons={}, {}, {}
+    local selected,serial=nil,0
     local ok,saved=pcall(function()return Http:JSONDecode(readfile(bindFile))end)
     if ok and type(saved)=='table'and type(saved.Items)=='table'then
         for i,item in ipairs(saved.Items)do
@@ -1397,7 +1498,7 @@ if desktop then
     end
     for id,item in pairs(binds)do if item.Key==state.ToggleUIKey then binds[id]=nil end end
     local hud=frame(gui,0,0,250,378);hud.Name='BindHud';hud.BackgroundTransparency=1
-    hud.Position=UDim2.new(1,-263,.44,0);hud.ZIndex=80
+    hud.AnchorPoint=Vector2.new(1,0);hud.Position=UDim2.new(1,-6,.44,0);hud.ZIndex=80
     make('UIListLayout',hud,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,2)})
     local hudScale=make('UIScale',hud,{Scale=1})
     local rows={}
@@ -1407,6 +1508,7 @@ if desktop then
         hudScale.Scale=math.clamp((height*.54-16)/378,.55,1)
     end
     refreshHudScale()
+    local refreshButtons
     local function ordered()
         local list={}
         for id,entry in pairs(binds)do
@@ -1416,12 +1518,13 @@ if desktop then
         return list
     end
     refreshBindHud=function()
+        if refreshButtons then refreshButtons()end
         for _,row in ipairs(rows)do row:Destroy()end
         table.clear(rows)
         local list=ordered()
         local function add(name,key,index)
             local row=label(hud,name..' - ['..key..']',0,0,250,16,11,Color3.new(1,1,1))
-            row.Name='BindLine';row.LayoutOrder=index;row.TextTruncate=Enum.TextTruncate.AtEnd
+            row.Name='BindLine';row.LayoutOrder=index;row.TextTruncate=Enum.TextTruncate.AtEnd;row.TextXAlignment=Enum.TextXAlignment.Right
             row.TextStrokeColor3=Color3.new(0,0,0);row.TextStrokeTransparency=.48;row.ZIndex=80
             rows[#rows+1]=row
         end
@@ -1442,44 +1545,38 @@ if desktop then
         end
         if changed then save();refreshBindHud()end
     end
-    local section=Tabs.Binds:AddSection('Toggle binds','Left')
-    local picker=Tabs.Binds:AddDropdown('BindTogglePicker',{
-        Title='Toggle function',Description='Choose a function to bind',Values={'Select a toggle'},Default='Select a toggle'
-    })
-    picker:OnChanged(function(value)selected=labels[value]end)
-    local function refreshChoices()
-        local values={'Select a toggle'}
-        table.clear(labels)
-        local names={}
-        for id,option in pairs(choices)do names[#names+1]={Id=id,Label=option.Tab..' / '..option.Title}end
-        table.sort(names,function(a,b)return a.Label==b.Label and a.Id<b.Id or a.Label<b.Label end)
-        local used={}
-        for _,item in ipairs(names)do
-            local n=(used[item.Label]or 0)+1;used[item.Label]=n
-            local text=item.Label..(n>1 and ' ('..n..')'or '')
-            values[#values+1]=text;labels[text]=item.Id
+    local sections={}
+    refreshButtons=function()
+        for id,b in pairs(buttons)do
+            b.Text=bindCapture and selected==id and '...'or binds[id]and binds[id].Key or 'None'
+            local w=math.clamp(#b.Text*7+16,44,118)
+            b.Size=UDim2.fromOffset(w,24)
+            b.Parent.Caption.Size=UDim2.new(1,-w-48,0,32)
         end
-        picker:SetValues(values)
     end
     registerBindCandidate=function(id,option)
         if option.Tab=='Settings'or option.Tab=='Configs'or option.Tab=='Binds'then return end
         choices[id]=option
-        refreshChoices();refreshBindHud()
+        if not buttons[id]then
+            local section=sections[option.Tab]
+            if not section then section=Tabs.Binds:AddSection(option.Tab,'Left');sections[option.Tab]=section end
+            local row=controlRow(section.Content,48)
+            local title=label(row,option.Title,20,8,180,32,13);title.Name='Caption';title.TextTruncate=Enum.TextTruncate.AtEnd
+            local b=button(row,'None',0,12,44,24);buttons[id]=b
+            b.AnchorPoint=Vector2.new(1,0);b.Position=UDim2.new(1,-18,0,12);b.BackgroundColor3=Color3.fromRGB(35,35,35)
+            b:FindFirstChild('UICorner').CornerRadius=UDim.new(0,4);stroke(b,Color3.fromRGB(66,66,66),.8)
+            connect(b.Activated,function()if bindingUI then return end;selected=id;bindCapture=true;refreshButtons()end)
+        end
+        refreshBindHud()
     end
-    Tabs.Binds:AddButton({Title='Assign key',Description='Press a key after selecting a toggle',Callback=function()
-        if not selected or not choices[selected]then notify('Binds','Choose a toggle first.','error');return end
-        bindCapture=true;notify('Binds','Press a key. Esc cancels.',nil,'grid')
-    end})
-    Tabs.Binds:AddButton({Title='Remove bind',Callback=function()
-        if not selected or not binds[selected]then return end
-        binds[selected]=nil;save();refreshBindHud()
-    end})
     connect(UIS.InputBegan,function(input,processed)
         if bindCapture then
             if input.UserInputType~=Enum.UserInputType.Keyboard then return end
             bindCapture=false;capturedInput=input
             local key=input.KeyCode
-            if key==Enum.KeyCode.Escape then return end
+            if key==Enum.KeyCode.Escape then refreshButtons();return end
+            if key==Enum.KeyCode.Backspace or key==Enum.KeyCode.Delete then binds[selected]=nil;save();refreshBindHud();return end
+            refreshButtons()
             if key==Enum.KeyCode.Unknown or key.Name==state.ToggleUIKey then notify('Binds','That key is reserved.','error');return end
             if not binds[selected]and #ordered()>=20 then notify('Binds','Maximum 20 function binds.','error');return end
             for id,item in pairs(binds)do if item.Key==key.Name and id~=selected then binds[id]=nil end end
@@ -1686,8 +1783,8 @@ do
 
     -- Config name input
     local nameRow = new("Frame", {Size = UDim2.new(1, 0, 0, 46), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 0}, ConfigSection.Content)
-    local nameField = bind(new("Frame", {Size = UDim2.new(1, -2, 0, 32), Position = UDim2.fromOffset(1, 9), BackgroundTransparency = 0.3, BorderSizePixel = 0}, nameRow), "BackgroundColor3", function() return COLOR_CONTROL end)
-    corner(nameField, 7)
+    local nameField = bind(new("Frame", {Size = UDim2.new(1, -36, 0, 36), Position = UDim2.fromOffset(18, 6), BackgroundTransparency = 0.3, BorderSizePixel = 0}, nameRow), "BackgroundColor3", function() return COLOR_CONTROL end)
+
     local nameRowStroke = configStroke(nameField, 0.4, function() return COLOR_BORDER end)
     local nameBox = bind(new("TextBox", {Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1, ClearTextOnFocus = false, Text = "", PlaceholderText = "Config name...", TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5}, nameField), "TextColor3", configTextColor)
     bind(nameBox, "PlaceholderColor3", configDimColor)
@@ -1913,7 +2010,7 @@ function Window:CreateESPPreview(tab,data)
     local host=frame(window,0,0,260,layoutHeight,bg)
     local previewHeight=math.min(300,layoutHeight-109)
     host.Name='ESPPreview';host.Position=UDim2.new(1,12,.5,-previewHeight/2);host.Size=UDim2.fromOffset(260,previewHeight);host.Visible=false
-    corner(host,12);stroke(host,Color3.fromRGB(60,60,60),0)
+    corner(host,3);stroke(host,Color3.fromRGB(60,60,60),0)
     local viewport=make('ViewportFrame',host,{Name='CharacterViewport',Position=UDim2.fromOffset(14,16),Size=UDim2.new(1,-28,1,-32),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,170,180),LightColor=Color3.new(1,1,1),LightDirection=Vector3.new(-1,-1,-1)})
     local world=make('WorldModel',viewport,{Name='PreviewWorld'})
     local camera=make('Camera',viewport,{FieldOfView=38});viewport.CurrentCamera=camera

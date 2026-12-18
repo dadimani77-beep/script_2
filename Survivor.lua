@@ -3883,7 +3883,7 @@ local player, run, rs = Liquidation.Player, Liquidation.Services.RunService, Liq
 local collection = game:GetService("CollectionService")
 local connections, patches, threats, trapVisuals = {}, {}, {}, {}
 local rootFolder, hud, message, sound, destroyed
-local nextScan, nextVisual, nextDodge, nextReset, nextAttack = 0, 0, 0, 0, 0
+local nextScan, nextDodge, nextReset, nextAttack = 0, 0, 0, 0
 local modules, lookup, sequence = {}, {}, 0
 local kinds = {Spear = Color3.fromRGB(240, 110, 255), Chain = Color3.fromRGB(255, 170, 80), Flask = Color3.fromRGB(100, 245, 160)}
 local function finite(n) return type(n) == "number" and n == n and math.abs(n) < 1e8 end
@@ -3974,8 +3974,6 @@ sound = Instance.new("Sound")
 sound.SoundId, sound.Volume, sound.Parent = "rbxasset://sounds/electronicpingshort.wav", 0.5, hud
 end
 local function removeThreat(key)
-local t = threats[key]
-if t and t.Lines then for _, line in ipairs(t.Lines) do line:Destroy() end end
 threats[key] = nil
 end
 local function clearThreats()
@@ -4087,28 +4085,6 @@ root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
 nextDodge, t.Dodged = os.clock() + 0.65, true
 return true
 end
-local function drawPath(t, age)
-if not A.Flags.Trajectories then
-if t.Lines then for _, line in ipairs(t.Lines) do line:Destroy() end; t.Lines = nil end
-return
-end
-visuals()
-t.Lines = t.Lines or {}
-local duration = math.min(0.8, t.Life - age)
-for i = 1, 16 do
-local line = t.Lines[i]
-if not line then
-line = Instance.new("Part")
-line.Name, line.Anchored, line.CanCollide, line.CanTouch, line.CanQuery = "ThreatPath", true, false, false, false
-line.Material, line.Color, line.Transparency = Enum.Material.Neon, kinds[t.Kind], 0.25
-line.Parent, t.Lines[i] = rootFolder, line
-end
-local a, b = sample(t, age + duration * (i - 1) / 16), sample(t, age + duration * i / 16)
-local length = (b - a).Magnitude
-line.Transparency = length > 0.001 and 0.25 or 1
-if length > 0.001 then line.Size = Vector3.new(0.09, 0.09, length); line.CFrame = CFrame.lookAt((a + b) * 0.5, b) end
-end
-end
 local function updateTraps(c, root)
 local nearest = math.huge
 local live = {}
@@ -4158,7 +4134,7 @@ local hit = workspace:Raycast(root.Position, nearest.HumanoidRootPart.Position -
 if not hit or hit.Instance:IsDescendantOf(nearest) then Liquidation.NativeAttack() end
 end
 local function hasThreatFeatures()
-return A.Flags.SpearWarning or A.Flags.SpearDodge or A.Flags.ChainWarning or A.Flags.ChainDodge or A.Flags.FlaskWarning or A.Flags.FlaskDodge or A.Flags.Trajectories
+return A.Flags.SpearWarning or A.Flags.SpearDodge or A.Flags.ChainWarning or A.Flags.ChainDodge or A.Flags.FlaskWarning or A.Flags.FlaskDodge
 end
 function A.Set(key, value)
 if destroyed then return end
@@ -4220,15 +4196,12 @@ if A.Flags.AutoAttack and now >= nextAttack then nextAttack = now + 0.1; updateA
 if not hasThreatFeatures() and not A.NearTrap then if message then message.Visible = false end; wasWarning = false; return end
 local lines, best, bestAge, soonest = {}, nil, nil, math.huge
 local serverNow = workspace:GetServerTimeNow()
-local draw = now >= nextVisual
-if draw then nextVisual = now + 0.05 end
 local velocity = root.AssemblyLinearVelocity
 if velocity.Magnitude > 80 then velocity = Vector3.zero end
 for key, t in pairs(threats) do
 local age = math.max(0, serverNow - t.Start)
 if age >= t.Life then removeThreat(key)
 else
-if draw then drawPath(t, age) end
 if survivor(c) and (sample(t, age) - root.Position).Magnitude <= A.WarningRange then
 local distance, seconds = prediction(t, age, root.Position, velocity)
 if distance and distance <= 3.5 and not blockedByWorld(t, age, seconds, c) then
@@ -4248,11 +4221,8 @@ wasWarning = true
 else if message then message.Visible = false end; wasWarning = false end
 end)
 function A.CreateUI(window)
-local survivorTab = window:CreateTab({Name = "Survivor"})
 local rageTab = window:CreateTab({Name = "Rage"})
 local interactions = rageTab:CreateGroup({Name = "Interactions", Column = "Right"})
-local visualTab = window:CreateTab({Name = "Visual"})
-local visualsGroup = visualTab:CreateGroup({Name = "Threat Visuals", Column = "Right"})
 local function toggle(group, key, title, description)
 group:CreateToggle({Name = title, Description = description, Default = false, Callback = function(value) A.Set(key, value) end})
 end
@@ -4262,10 +4232,9 @@ A[key] = value
 for patch in pairs(patches) do applyPatch(patch) end
 end})
 end
-toggle(interactions, "ExtendedInteract", "[Experimental] Survivor Interaction Range", "Extends local detection of nearby interactions.")
-toggle(interactions, "ExtendedKillerInteract", "[Experimental] Killer Interaction Range", "Extends local detection of carry, pallet and generator interactions.")
+toggle(interactions, "ExtendedInteract", "Survivor Interaction Range", "Extends local detection of nearby interactions.")
+toggle(interactions, "ExtendedKillerInteract", "Killer Interaction Range", "Extends local detection of carry, pallet and generator interactions.")
 slider(interactions, "Range", "Interaction Range", 4, 12, 4)
-toggle(visualsGroup, "Trajectories", "Projectile Trajectories", "Shows predicted spear, chain and flask flight paths.")
 end
 function A.Cleanup()
 destroyed = true
@@ -4484,15 +4453,15 @@ end
 local function slider(group, key, name, minimum, maximum, default)
 group:CreateSlider({Name = name, Min = minimum, Max = maximum, Default = default, Rounding = 2, Callback = function(value) M[key] = value end})
 end
-toggle(hidden, "HiddenDistance", "[Experimental] Hidden Dash Distance", "Extends the native dash while keeping its wall checks.")
+toggle(hidden, "HiddenDistance", "Hidden Dash Distance", "Extends the native dash while keeping its wall checks.")
 slider(hidden, "DashScale", "Dash Distance Multiplier", 1, 2.5, 1.5)
 toggle(hidden, "HiddenSteering", "Hidden Dash Steering", "Steers an active dash with the camera or toward a survivor.")
 hidden:CreateCombobox({Name = "Dash Steering Mode", Options = {"Camera", "Nearest Survivor"}, Default = "Camera", Callback = function(value) M.DashMode = value or "Camera" end})
 slider(hidden, "DashRange", "Dash Target Range", 10, 100, 70)
-toggle(shield, "ShieldSpeed", "[Experimental] Shield Rush Speed", "Accelerates the active shield rush with collision checks.")
+toggle(shield, "ShieldSpeed", "Shield Rush Speed", "Accelerates the active shield rush with collision checks.")
 slider(shield, "RushScale", "Shield Rush Multiplier", 1, 2.5, 1.5)
 toggle(shield, "ShieldSteering", "Shield Rush Camera Steering", "Uses camera direction to steer the native shield rush.")
-toggle(twist, "TwistCharge", "[Experimental] Twist Full Charge", "Selects the highest native shot charge step; server validation may remain.")
+toggle(twist, "TwistCharge", "Twist Full Charge", "Selects the highest native shot charge step; server validation may remain.")
 end
 function M.Cleanup()
 disposed = true
